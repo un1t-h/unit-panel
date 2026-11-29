@@ -70,7 +70,22 @@ func (a *Agent) applyRouting(ctx context.Context, cfg *routingConf) error {
 	if err != nil {
 		return err
 	}
+	// Ручные CIDR-правила обязаны попадать в наборы, иначе они действуют только
+	// на уровне DNS-решений (домены), но не на маркировку пакетов.
+	for _, rule := range cfg.Rules {
+		if rule.Kind != "cidr" {
+			continue
+		}
+		if rule.Action == "direct" {
+			directCIDR = append(directCIDR, rule.Value)
+		} else {
+			proxyCIDR = append(proxyCIDR, rule.Value)
+		}
+	}
 
+	// Таблицу нужно удалить перед созданием: объявление существующей таблицы
+	// в nft добавляет правила к ней, а не заменяет их.
+	_, _ = a.exec(ctx, "nft", "delete", "table", "inet", nftTable)
 	if err := a.nftRun(ctx, renderRouting(cfg)); err != nil {
 		return fmt.Errorf("nftables: %w", err)
 	}

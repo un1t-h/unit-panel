@@ -260,7 +260,13 @@ func (p *Panel) installNode(ctx context.Context, jobID string, node *store.Node,
 	log.Printf("Собираю образ агента %s", imageTag)
 	buildCmd := fmt.Sprintf("docker build -q -t %s /opt/vpnpanel/agent", imageTag)
 	if out, errOut, code, err := sshRunRoot(client, buildCmd, isRoot); err != nil || code != 0 {
-		return fail(fmt.Errorf("сборка образа: %v %s %s", err, out, errOut))
+		// Сборка требует базового образа из сети. Если узел без внешнего доступа,
+		// но образ уже загружен оператором — используем его.
+		if hasImage(ctx, client, imageTag, isRoot) {
+			log.Printf("сборка недоступна (нет базового образа), использую загруженный %s", imageTag)
+		} else {
+			return fail(fmt.Errorf("сборка образа: %v %s %s", err, out, errOut))
+		}
 	}
 
 	// 6. Токен регистрации.
@@ -334,6 +340,13 @@ func (p *Panel) installNode(ctx context.Context, jobID string, node *store.Node,
 	return nil
 }
 
+// hasImage проверяет наличие образа на узле.
+func hasImage(ctx context.Context, client *ssh.Client, tag string, isRoot bool) bool {
+	out, _, code, err := sshRunRoot(client,
+		fmt.Sprintf("docker image inspect %q >/dev/null 2>&1 && echo yes", tag), isRoot)
+	return err == nil && code == 0 && strings.Contains(out, "yes")
+}
+
 // agentRunCommand — команда запуска контейнера агента (одна для установки и обновления).
 func agentRunCommand(imageTag string) string {
 	return strings.Join([]string{
@@ -392,7 +405,11 @@ func (p *Panel) updateAgent(ctx context.Context, node *store.Node, target sshTar
 	imageTag := "vpnpanel-agent:" + version.Version
 	if out, errOut, code, err := sshRunRoot(client,
 		fmt.Sprintf("docker build -q -t %s /opt/vpnpanel/agent", imageTag), isRoot); err != nil || code != 0 {
-		return fmt.Errorf("сборка образа: %v %s %s", err, out, errOut)
+		if hasImage(ctx, client, imageTag, isRoot) {
+			log.Printf("сборка недоступна, использую загруженный %s", imageTag)
+		} else {
+			return fmt.Errorf("сборка образа: %v %s %s", err, out, errOut)
+		}
 	}
 	if out, errOut, code, err := sshRunRoot(client, agentRunCommand(imageTag), isRoot); err != nil || code != 0 {
 		return fmt.Errorf("запуск агента: %v %s %s", err, out, errOut)

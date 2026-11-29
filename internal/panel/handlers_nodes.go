@@ -323,6 +323,45 @@ func (p *Panel) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "note": "агент и VPN-сервисы на сервере не удалены"})
 }
 
+// handleNodeUpdate меняет адрес/порт/пользователя SSH после переезда панели.
+func (p *Panel) handleNodeUpdate(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_id", "некорректный идентификатор")
+		return
+	}
+	var req struct {
+		Address string `json:"address"`
+		SSHPort int    `json:"ssh_port"`
+		SSHUser string `json:"ssh_user"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "некорректный запрос")
+		return
+	}
+	node, err := p.st.Node(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "узел не найден")
+		return
+	}
+	if req.Address == "" {
+		req.Address = node.Address
+	}
+	if req.SSHPort == 0 {
+		req.SSHPort = node.SSHPort
+	}
+	if req.SSHUser == "" {
+		req.SSHUser = node.SSHUser
+	}
+	if err := p.st.UpdateNodeSSH(r.Context(), id, req.Address, req.SSHPort, req.SSHUser); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "не удалось сохранить узел")
+		return
+	}
+	p.audit(r, "node.update", node.Name, "ok", req.Address)
+	updated, _ := p.st.Node(r.Context(), id)
+	writeJSON(w, http.StatusOK, map[string]any{"node": p.nodeToView(*updated)})
+}
+
 // handleNodeStatus запрашивает свежий статус у агента.
 func (p *Panel) handleNodeStatus(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)

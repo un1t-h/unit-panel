@@ -155,10 +155,19 @@ func (p *Panel) ClientConfig(ctx context.Context, profileID int64) (string, *sto
 	// клиентские (Jc/Jmin/Jmax, I1–I5, паддинг, тайминги) остаются за клиентом.
 	obf := mergeObfuscation(obfServer, obfClient)
 
+	// DNS клиента — резолвер узла: он решает, куда идёт запрос, и не выпускает
+	// домены «через цепочку» мимо туннеля (ТЗ §8.3).
+	dns := clientDNS
+	if base := strings.SplitN(svc.Subnet, "/", 2)[0]; base != "" {
+		parts := strings.Split(base, ".")
+		if len(parts) == 4 {
+			dns = []string{strings.Join(parts[:3], ".") + ".1", "1.1.1.1"}
+		}
+	}
 	cfg := awg.ClientConfig{
 		PrivateKey:   priv,
 		Address:      prof.Address + "/32",
-		DNS:          clientDNS,
+		DNS:          dns,
 		MTU:          svc.MTU,
 		ServerPublic: serverPub,
 		PresharedKey: psk,

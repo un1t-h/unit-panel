@@ -28,7 +28,7 @@ RUN curl -fsSL -o /tmp/src.tar.gz \
 FROM debian:bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      iproute2 iptables iputils-ping ca-certificates procps bash \
+      iproute2 iptables iputils-ping ca-certificates procps bash curl \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=gobuild /src/amneziawg-go/amneziawg-go /usr/bin/amneziawg-go
 COPY --from=tools /out/usr/bin/ /usr/bin/

@@ -51,6 +51,7 @@ func (p *Panel) handler() http.Handler {
 	mux.Handle("POST /api/nodes", p.requireSession(http.HandlerFunc(p.handleNodeCreate)))
 	mux.Handle("GET /api/nodes/{id}", p.requireSession(http.HandlerFunc(p.handleNodeGet)))
 	mux.Handle("DELETE /api/nodes/{id}", p.requireSession(http.HandlerFunc(p.handleNodeDelete)))
+	mux.Handle("PATCH /api/nodes/{id}", p.requireSession(http.HandlerFunc(p.handleNodeUpdate)))
 	mux.Handle("GET /api/nodes/{id}/status", p.requireSession(http.HandlerFunc(p.handleNodeStatus)))
 	mux.Handle("GET /api/nodes/{id}/logs", p.requireSession(http.HandlerFunc(p.handleNodeLogs)))
 	mux.Handle("GET /api/jobs/{id}", p.requireSession(http.HandlerFunc(p.handleJob)))

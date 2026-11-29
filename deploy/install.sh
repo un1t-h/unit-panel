@@ -92,17 +92,20 @@ install_docker() {
 
 if command -v docker >/dev/null 2>&1; then
   log "Docker уже установлен: $(docker --version)"
-  if ! docker compose version >/dev/null 2>&1; then
-    die "нет плагина docker compose — установите пакет docker-compose-plugin"
-  fi
   systemctl is-active --quiet docker || systemctl start docker
 else
   [[ $INSTALL_DOCKER -eq 1 ]] || die "Docker не установлен, а --no-docker-install задан"
   install_docker
 fi
 
-COMPOSE="docker compose"
-$COMPOSE version >/dev/null 2>&1 || die "docker compose недоступен"
+# Compose удобнее, но на части серверов его нет (например, docker.io из репозитория
+# дистрибутива). Тогда панель запускается обычным `docker run` с теми же параметрами.
+HAVE_COMPOSE=0
+if docker compose version >/dev/null 2>&1; then
+  HAVE_COMPOSE=1
+else
+  warn "плагин docker compose не найден — запускаю панель через docker run"
+fi
 
 log "Каталог установки: $DIR"
 mkdir -p "$DIR/data"
@@ -151,10 +154,34 @@ services:
 YAML
 chmod 600 "$COMPOSE_FILE"
 
+# Скрипт запуска: одинаковый для обоих способов, чтобы обновление было простым.
+cat > "$DIR/run.sh" <<RUNEOF
+#!/bin/sh
+# Запуск панели без compose. Параметры совпадают с docker-compose.yml.
+set -e
+docker rm -f vpnpanel >/dev/null 2>&1 || true
+exec docker run -d --name vpnpanel --restart unless-stopped \\
+  --network host --user 10001:10001 --read-only \\
+  --security-opt no-new-privileges --cap-drop ALL \\
+  -e VPNPANEL_DATA_DIR=/data \\
+  -e VPNPANEL_LISTEN=${LISTEN} \\
+  -e VPNPANEL_TLS=${TLS} \\
+  -e VPNPANEL_MODE=${MODE} \\
+  -e VPNPANEL_LOG_LEVEL=info \\
+  -v ${DIR}/data:/data \\
+  --tmpfs /tmp:size=16m \\
+  ${IMAGE}
+RUNEOF
+chmod 700 "$DIR/run.sh"
+
 log "Запускаю панель"
 cd "$DIR"
-$COMPOSE pull -q 2>/dev/null || true
-$COMPOSE up -d
+if [[ $HAVE_COMPOSE -eq 1 ]]; then
+  docker compose pull -q 2>/dev/null || true
+  docker compose up -d
+else
+  "$DIR/run.sh" >/dev/null
+fi
 
 log "Ожидаю готовность"
 READY=0

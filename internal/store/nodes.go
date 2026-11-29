@@ -218,6 +218,13 @@ func (s *Store) TouchNode(ctx context.Context, id int64) error {
 	return err
 }
 
+// UpdateNodeSSH меняет адрес, порт и пользователя SSH.
+func (s *Store) UpdateNodeSSH(ctx context.Context, id int64, address string, port int, user string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE node SET address = ?, ssh_port = ?, ssh_user = ?, updated_at = ? WHERE id = ?`,
+		address, port, user, now(), id)
+	return err
+}
+
 // SetNodeCert сохраняет серийный номер сертификата узла.
 func (s *Store) SetNodeCert(ctx context.Context, id int64, serial string, notAfter int64) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE node SET cert_serial = ?, cert_not_after = ?, updated_at = ? WHERE id = ?`,
