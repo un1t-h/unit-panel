@@ -9,7 +9,7 @@
 set -euo pipefail
 
 DIR="/opt/vpnpanel"
-LISTEN="127.0.0.1:8443"
+LISTEN="auto"
 TLS="off"
 MODE="separate"
 IMAGE="vpnpanel:0.1.0"
@@ -22,7 +22,13 @@ usage() {
 
 Параметры:
   --dir PATH           каталог установки (по умолчанию /opt/vpnpanel)
-  --listen ADDR:PORT   адрес прослушивания панели (по умолчанию 127.0.0.1:8443)
+  --listen auto|lan|local|ADDR:PORT
+                       где слушать панель:
+                         auto  — локальный адрес сервера, если он частный (по умолчанию),
+                                 иначе 127.0.0.1 (доступ через SSH-туннель)
+                         lan   — принудительно локальный адрес локальной сети
+                         local — только 127.0.0.1 (безопасный вариант, SSH-туннель)
+                         ADDR:PORT — явный адрес, например 192.168.0.10:8443
   --tls off|auto       HTTPS с самоподписанным сертификатом (по умолчанию off)
   --mode separate|node где стоит панель (по умолчанию separate)
   --image IMAGE        образ панели (по умолчанию vpnpanel:0.1.0)
@@ -31,7 +37,8 @@ usage() {
   -h, --help           эта справка
 
 Примеры:
-  ./install.sh
+  ./install.sh                                  # панель сразу доступна в локальной сети
+  ./install.sh --listen local                   # только через SSH-туннель
   ./install.sh --listen 192.168.0.10:8443 --tls auto
   ./install.sh --dir /srv/vpnpanel --mode node
 EOF
@@ -55,6 +62,71 @@ log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
 
+# Определяет адрес, которым сервер смотрит в локальную сеть.
+# Определяет адрес, которым сервер смотрит в локальную сеть.
+#
+# Порядок: сначала физические интерфейсы (без docker/tun/bridge), затем адрес-источник
+# маршрута по умолчанию. Так VPN-туннель или docker0 не подменяют локальный адрес.
+detect_lan_ip() {
+  local ip="" iface="" fallback=""
+  while read -r iface ip; do
+    case "$iface" in
+      docker*|br-*|veth*|virbr*|tun*|tap*|wg*|tt*|zt*|cni*|flannel*|lxcbr*|lxdbr*) continue ;;
+    esac
+    [[ -n "$ip" ]] || continue
+    if is_private_ip "$ip"; then
+      printf '%s' "$ip"
+      return 0
+    fi
+    [[ -n "$fallback" ]] || fallback="$ip"
+  done < <(ip -4 -o addr show scope global 2>/dev/null \
+             | awk '{print $2, $4}' \
+             | sed 's#/[0-9]*$##')
+
+  [[ -n "$fallback" ]] && printf '%s' "$fallback" && return 0
+
+  # Крайний случай: адрес-источник маршрута по умолчанию.
+  ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}')"
+  [[ -z "$ip" ]] && ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  printf '%s' "$ip"
+}
+
+# Частный ли адрес (10/8, 172.16/12, 192.168/16).
+is_private_ip() {
+  local ip="$1"
+  [[ "$ip" =~ ^10\. ]] && return 0
+  [[ "$ip" =~ ^192\.168\. ]] && return 0
+  [[ "$ip" =~ ^172\.(1[6-9]|2[0-9]|3[01])\. ]] && return 0
+  return 1
+}
+
+# Приводит --listen к виду host:port.
+resolve_listen() {
+  local port="8443"
+  case "$LISTEN" in
+    auto)
+      local ip; ip="$(detect_lan_ip)"
+      if [[ -n "$ip" ]] && is_private_ip "$ip"; then
+        LISTEN="$ip:$port"
+      else
+        LISTEN="127.0.0.1:$port"
+      fi
+      ;;
+    lan|local-network)
+      local ip; ip="$(detect_lan_ip)"
+      [[ -n "$ip" ]] || die "не удалось определить адрес локальной сети — укажите --listen ADDR:PORT"
+      is_private_ip "$ip" || warn "определённый адрес $ip не является частным — проверьте --listen"
+      LISTEN="$ip:$port"
+      ;;
+    local|localhost|loopback)
+      LISTEN="127.0.0.1:$port"
+      ;;
+    *)
+      [[ "$LISTEN" == *:* ]] || LISTEN="$LISTEN:$port"
+      ;;
+  esac
+}
+
 [[ $EUID -eq 0 ]] || die "запустите от root: sudo ./install.sh"
 
 if [[ ! -r /etc/os-release ]]; then
@@ -70,7 +142,7 @@ CODENAME="${VERSION_CODENAME:-}"
 
 case "$TLS" in off|auto) ;; *) die "--tls: допустимо off или auto" ;; esac
 case "$MODE" in separate|node) ;; *) die "--mode: допустимо separate или node" ;; esac
-[[ "$LISTEN" == *:* ]] || die "--listen должен быть в виде адрес:порт"
+resolve_listen
 
 have_docker() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }
 
@@ -213,6 +285,8 @@ if [[ -f "$TOKEN_FILE" ]]; then
 fi
 
 HOST="${LISTEN%:*}"
+HOST_IS_LOCAL=0
+[[ "$HOST" == "127.0.0.1" || "$HOST" == "localhost" ]] && HOST_IS_LOCAL=1
 PORT="${LISTEN##*:}"
 SCHEME="http"
 [[ "$TLS" == "auto" ]] && SCHEME="https"
@@ -230,14 +304,22 @@ cat <<EOF
 
 EOF
 
+if [[ $HOST_IS_LOCAL -eq 0 && "$TLS" != "auto" ]]; then
+  warn "панель доступна в локальной сети по HTTP. Включите HTTPS: --tls auto"
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+    warn "ufw активен: разрешите порт ${PORT}/tcp из локальной сети, например: ufw allow from 192.168.0.0/16 to any port ${PORT} proto tcp"
+  fi
+fi
+
 if [[ -n "$TOKEN" ]]; then
   cat <<EOF
   Код первичной настройки (одноразовый):
 
       ${TOKEN}
 
-  Откройте панель в браузере и введите этот код. Если панель слушает 127.0.0.1,
-  подключитесь через SSH-туннель:
+  Откройте панель в браузере и введите этот код.
+  Если вы в одной сети с сервером — адрес из строки «Адрес» выше открывается напрямую.
+  Если панель слушает 127.0.0.1, подключитесь через SSH-туннель:
 
       ssh -L ${PORT}:127.0.0.1:${PORT} <пользователь>@<сервер>
 
