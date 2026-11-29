@@ -200,3 +200,54 @@ export type JobView = {
   error?: string;
   result?: { node_id?: number };
 };
+
+export type ProfileItem = {
+  id: number;
+  node_id: number;
+  node_name: string;
+  protocol: string;
+  address: string;
+  public_key: string;
+  obfuscation: string;
+  endpoint: string;
+  revoked: boolean;
+  created_at: string;
+  rx_bytes: number;
+  tx_bytes: number;
+  last_handshake?: string;
+};
+
+export type ClientItem = {
+  id: number;
+  name: string;
+  notes: string;
+  enabled: boolean;
+  created_at: string;
+  profiles: ProfileItem[];
+};
+
+export type ShareInfo = {
+  path: string;
+  expires_at: string;
+  max_uses: number;
+};
+
+export type ServiceItem = {
+  id: number;
+  type: string;
+  name: string;
+  port: number;
+  proto: string;
+  subnet: string;
+  state: string;
+  container: string;
+  endpoint: string;
+  obfuscation: string;
+};
+
+export type RevisionItem = {
+  number: number;
+  status: string;
+  error: string;
+  created_at: string;
+};

@@ -173,6 +173,7 @@ func (p *Panel) Serve(ctx context.Context) error {
 	go func() { serveErr <- p.serveOn(ln, tlsConf) }()
 
 	go p.janitor(ctx)
+	go p.statsLoop(ctx)
 
 	for {
 		select {
@@ -403,6 +404,21 @@ func (p *Panel) janitor(ctx context.Context) {
 				p.log.Warn("очистка попыток входа", "error", err)
 			}
 			p.limiter.purge(time.Now().Add(-24 * time.Hour))
+		}
+	}
+}
+
+// statsLoop периодически снимает трафик клиентов с узлов.
+func (p *Panel) statsLoop(ctx context.Context) {
+	ticker := time.NewTicker(60 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			p.collectAWGStats(ctx)
+			_ = p.st.PurgeNodeMetrics(ctx, time.Now().Add(-7*24*time.Hour).Unix())
 		}
 	}
 }

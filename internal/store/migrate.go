@@ -157,6 +157,85 @@ var migrations = []migration{
 			)`,
 		},
 	},
+	{
+		version: 3,
+		name:    "services, clients, profiles, shares, revisions, stats",
+		stmts: []string{
+			`CREATE TABLE service (
+				id          INTEGER PRIMARY KEY AUTOINCREMENT,
+				node_id     INTEGER NOT NULL REFERENCES node(id) ON DELETE CASCADE,
+				type        TEXT    NOT NULL,
+				name        TEXT    NOT NULL,
+				port        INTEGER NOT NULL,
+				proto       TEXT    NOT NULL DEFAULT 'udp',
+				subnet      TEXT    NOT NULL DEFAULT '',
+				mtu         INTEGER NOT NULL DEFAULT 1280,
+				obfuscation TEXT    NOT NULL DEFAULT 'compat',
+				secret      BLOB,
+				config      TEXT    NOT NULL DEFAULT '{}',
+				state       TEXT    NOT NULL DEFAULT 'desired',
+				container   TEXT    NOT NULL DEFAULT '',
+				updated_at  INTEGER NOT NULL,
+				created_at  INTEGER NOT NULL,
+				UNIQUE(node_id, name)
+			)`,
+			`CREATE TABLE client (
+				id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+				name                TEXT    NOT NULL UNIQUE,
+				notes               TEXT    NOT NULL DEFAULT '',
+				enabled             INTEGER NOT NULL DEFAULT 1,
+				traffic_limit_bytes INTEGER,
+				expires_at          INTEGER,
+				created_at          INTEGER NOT NULL,
+				updated_at          INTEGER NOT NULL
+			)`,
+			`CREATE TABLE profile (
+				id            INTEGER PRIMARY KEY AUTOINCREMENT,
+				client_id     INTEGER NOT NULL REFERENCES client(id) ON DELETE CASCADE,
+				node_id       INTEGER NOT NULL REFERENCES node(id) ON DELETE CASCADE,
+				protocol      TEXT    NOT NULL DEFAULT 'awg',
+				address       TEXT    NOT NULL,
+				public_key    TEXT    NOT NULL,
+				preshared_key BLOB,
+				private_key   BLOB    NOT NULL,
+				obfuscation   TEXT    NOT NULL DEFAULT 'compat',
+				created_at    INTEGER NOT NULL,
+				revoked_at    INTEGER,
+				UNIQUE(node_id, address),
+				UNIQUE(node_id, public_key)
+			)`,
+			`CREATE INDEX profile_client ON profile(client_id)`,
+			`CREATE TABLE share_link (
+				token_hash TEXT    PRIMARY KEY,
+				profile_id INTEGER NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
+				created_at INTEGER NOT NULL,
+				expires_at INTEGER NOT NULL,
+				max_uses   INTEGER NOT NULL DEFAULT 1,
+				uses       INTEGER NOT NULL DEFAULT 0
+			)`,
+			`CREATE TABLE revision (
+				id         INTEGER PRIMARY KEY AUTOINCREMENT,
+				node_id    INTEGER NOT NULL REFERENCES node(id) ON DELETE CASCADE,
+				number     INTEGER NOT NULL,
+				sha256     TEXT    NOT NULL,
+				document   TEXT    NOT NULL,
+				status     TEXT    NOT NULL DEFAULT 'pending',
+				error      TEXT    NOT NULL DEFAULT '',
+				created_at INTEGER NOT NULL,
+				applied_at INTEGER
+			)`,
+			`CREATE INDEX revision_node ON revision(node_id, number DESC)`,
+			`CREATE TABLE client_stat (
+				id           INTEGER PRIMARY KEY AUTOINCREMENT,
+				profile_id   INTEGER NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
+				at           INTEGER NOT NULL,
+				rx_bytes     INTEGER NOT NULL DEFAULT 0,
+				tx_bytes     INTEGER NOT NULL DEFAULT 0,
+				handshake_at INTEGER NOT NULL DEFAULT 0
+			)`,
+			`CREATE INDEX client_stat_profile ON client_stat(profile_id, at)`,
+		},
+	},
 }
 
 // SchemaVersion возвращает версию, которую ожидает бинарник.

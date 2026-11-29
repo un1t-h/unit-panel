@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, errorText, type JobView, type NodeItem, type ProbeReport } from '../api';
+import { api, errorText, type JobView, type NodeItem, type ProbeReport, type RevisionItem, type ServiceItem } from '../api';
 import { t } from '../i18n';
 
 type Props = { onChanged: () => void };
@@ -178,6 +178,8 @@ function NodeCard({ node, onChanged }: { node: NodeItem; onChanged: () => void }
 
       {node.status_message && <p className="muted small">{node.status_message}</p>}
       {error && <p className="error">{error}</p>}
+
+      <Services nodeId={node.id} onError={setError} />
 
       {logs !== null && (
         <pre className="logs">{logs}</pre>
@@ -492,6 +494,69 @@ function AddNode({ onCancel, onDone }: { onCancel: () => void; onDone: () => voi
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+function Services({ nodeId, onError }: { nodeId: number; onError: (s: string) => void }) {
+  const [services, setServices] = useState<ServiceItem[]>([]);
+  const [revision, setRevision] = useState<RevisionItem | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api.get<{ services: ServiceItem[]; revision: RevisionItem | null }>(
+        `/api/nodes/${nodeId}/services`,
+      );
+      setServices(res.services ?? []);
+      setRevision(res.revision ?? null);
+    } catch (e) {
+      onError(errorText(e));
+    }
+  }, [nodeId, onError]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const apply = async () => {
+    setBusy(true);
+    try {
+      await api.post(`/api/nodes/${nodeId}/apply`);
+      await load();
+    } catch (e) {
+      onError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="stack">
+      <div className="row between">
+        <span className="muted small">
+          {t('nodes.services')}: {services.length === 0 ? t('nodes.no_services') : ''}
+          {revision ? ` · ${t('nodes.revision')} ${revision.number} (${revision.status})` : ''}
+        </span>
+        <button className="ghost small" disabled={busy} onClick={() => void apply()}>
+          {t('nodes.apply')}
+        </button>
+      </div>
+      {services.map((s) => (
+        <div key={s.id} className="profile">
+          <div className="row between">
+            <span className="mono">
+              {s.type} · {s.name} · {s.endpoint}
+            </span>
+            <span className={`badge ${s.state === 'running' ? 'ok' : s.state === 'failed' ? 'fail' : 'info'}`}>
+              {t(`nodes.service_state.${s.state}` as 'nodes.service_state.running')}
+            </span>
+          </div>
+          <p className="muted small">
+            {s.subnet} · MTU · {s.obfuscation} · {s.container}
+          </p>
+        </div>
+      ))}
     </div>
   );
 }

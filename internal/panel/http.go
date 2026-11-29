@@ -55,6 +55,27 @@ func (p *Panel) handler() http.Handler {
 	mux.Handle("GET /api/nodes/{id}/logs", p.requireSession(http.HandlerFunc(p.handleNodeLogs)))
 	mux.Handle("GET /api/jobs/{id}", p.requireSession(http.HandlerFunc(p.handleJob)))
 
+	mux.Handle("GET /api/nodes/{id}/services", p.requireSession(http.HandlerFunc(p.handleNodeServices)))
+	mux.Handle("GET /api/nodes/{id}/awg-dump", p.requireSession(http.HandlerFunc(p.handleNodeAWGDump)))
+	mux.Handle("POST /api/nodes/{id}/apply", p.requireSession(http.HandlerFunc(p.handleNodeApply)))
+	mux.Handle("POST /api/nodes/{id}/update-agent", p.requireSession(http.HandlerFunc(p.handleNodeUpdateAgent)))
+
+	mux.Handle("GET /api/clients", p.requireSession(http.HandlerFunc(p.handleClientsList)))
+	mux.Handle("POST /api/clients", p.requireSession(http.HandlerFunc(p.handleClientCreate)))
+	mux.Handle("GET /api/clients/{id}", p.requireSession(http.HandlerFunc(p.handleClientDetail)))
+	mux.Handle("POST /api/clients/{id}/enable", p.requireSession(http.HandlerFunc(p.handleClientEnable)))
+	mux.Handle("DELETE /api/clients/{id}", p.requireSession(http.HandlerFunc(p.handleClientDelete)))
+	mux.Handle("POST /api/clients/{id}/profiles", p.requireSession(http.HandlerFunc(p.handleProfileAdd)))
+	mux.Handle("POST /api/profiles/{id}/revoke", p.requireSession(http.HandlerFunc(p.handleProfileRevoke)))
+	mux.Handle("GET /api/profiles/{id}/config", p.requireSession(http.HandlerFunc(p.handleProfileConfig)))
+	mux.Handle("GET /api/profiles/{id}/qr.png", p.requireSession(http.HandlerFunc(p.handleProfileQR)))
+	mux.Handle("POST /api/profiles/{id}/share", p.requireSession(http.HandlerFunc(p.handleProfileShare)))
+
+	// Страница передачи конфигурации: без авторизации, доступ по одноразовому токену.
+	mux.HandleFunc("GET /s/{token}", p.handleSharePage)
+	mux.HandleFunc("GET /s/{token}/config.conf", p.handleShareConfig)
+	mux.HandleFunc("GET /s/{token}/qr.png", p.handleShareQR)
+
 	mux.Handle("/", p.uiHandler())
 
 	return p.recoverer(p.accessLog(p.securityHeaders(mux)))

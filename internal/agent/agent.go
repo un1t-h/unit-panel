@@ -224,14 +224,42 @@ func (a *Agent) execute(ctx context.Context, cmd protocol.Command) protocol.Resu
 		if args.Lines <= 0 || args.Lines > 2000 {
 			args.Lines = 200
 		}
-		out, err := a.containerLogs(ctx, args.Container, args.Lines)
+		out, err := a.logsViaAPI(ctx, args.Container, args.Lines)
 		if err != nil {
 			return protocol.Result{Error: err.Error()}
 		}
 		raw, _ := json.Marshal(protocol.LogsData{Container: args.Container, Lines: out})
 		return protocol.Result{OK: true, Data: raw}
-	case protocol.CmdApply, protocol.CmdRollback:
-		return protocol.Result{Error: "применение конфигураций появится на этапе 3"}
+	case protocol.CmdApply:
+		var req ApplyRequest
+		if err := json.Unmarshal(cmd.Args, &req); err != nil {
+			return protocol.Result{Error: "некорректный документ ревизии"}
+		}
+		res := a.applyRevision(ctx, req)
+		raw, _ := json.Marshal(res.Result)
+		return protocol.Result{OK: true, Data: raw}
+	case protocol.CmdRollback:
+		return protocol.Result{Error: "откат выполняется применением предыдущей ревизии"}
+	case "awg.dump":
+		var args struct {
+			Container string `json:"container"`
+			Iface     string `json:"iface"`
+		}
+		if len(cmd.Args) > 0 {
+			_ = json.Unmarshal(cmd.Args, &args)
+		}
+		if args.Container == "" {
+			args.Container = "vpnpanel-awg"
+		}
+		if args.Iface == "" {
+			args.Iface = "awg0"
+		}
+		out, err := a.execInContainer(ctx, args.Container, []string{"awg", "show", args.Iface, "dump"})
+		if err != nil {
+			return protocol.Result{Error: err.Error()}
+		}
+		raw, _ := json.Marshal(protocol.LogsData{Container: args.Container, Lines: out})
+		return protocol.Result{OK: true, Data: raw}
 	default:
 		return protocol.Result{Error: "операция не разрешена: " + cmd.Name}
 	}

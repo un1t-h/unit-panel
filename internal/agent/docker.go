@@ -1,16 +1,12 @@
 package agent
 
 import (
-	"bufio"
 	"context"
-	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -27,6 +23,12 @@ func dockerSocket() string {
 }
 
 func dockerClient() (*http.Client, error) {
+	return dockerClientWithTimeout(10 * time.Second)
+}
+
+// dockerClientWithTimeout создаёт клиент Docker с заданным таймаутом
+// (сборка образа и exec живут дольше обычных запросов).
+func dockerClientWithTimeout(timeout time.Duration) (*http.Client, error) {
 	sock := dockerSocket()
 	if _, err := os.Stat(sock); err != nil {
 		return nil, fmt.Errorf("сокет Docker недоступен: %w", err)
@@ -38,7 +40,7 @@ func dockerClient() (*http.Client, error) {
 		},
 		DisableCompression: true,
 	}
-	return &http.Client{Transport: transport, Timeout: 10 * time.Second}, nil
+	return &http.Client{Transport: transport, Timeout: timeout}, nil
 }
 
 func (a *Agent) dockerGet(ctx context.Context, path string, out any) error {
@@ -126,59 +128,4 @@ func (a *Agent) containers(ctx context.Context) []protocol.Container {
 		})
 	}
 	return out
-}
-
-// containerLogs читает логи контейнера, поддерживая мультиплексированный поток.
-func (a *Agent) containerLogs(ctx context.Context, name string, lines int) (string, error) {
-	if name == "" {
-		return "", errors.New("не указан контейнер")
-	}
-	client, err := dockerClient()
-	if err != nil {
-		return "", err
-	}
-	q := url.Values{}
-	q.Set("stdout", "1")
-	q.Set("stderr", "1")
-	q.Set("tail", fmt.Sprintf("%d", lines))
-	u := "http://docker/containers/" + url.PathEscape(name) + "/logs?" + q.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return "", err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return "", fmt.Errorf("docker logs: %d %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	var sb strings.Builder
-	br := bufio.NewReader(resp.Body)
-	// Формат multiplex: [тип(1)][0(3)][длина(4 big endian)][данные].
-	for sb.Len() < 512*1024 {
-		header, err := br.Peek(8)
-		if err != nil {
-			rest, _ := io.ReadAll(br)
-			sb.Write(rest)
-			break
-		}
-		size := binary.BigEndian.Uint32(header[4:8])
-		if size == 0 || size > 1<<20 {
-			rest, _ := io.ReadAll(br)
-			sb.Write(rest)
-			break
-		}
-		if _, err := br.Discard(8); err != nil {
-			break
-		}
-		chunk := make([]byte, size)
-		if _, err := io.ReadFull(br, chunk); err != nil {
-			break
-		}
-		sb.Write(chunk)
-	}
-	return sb.String(), nil
 }

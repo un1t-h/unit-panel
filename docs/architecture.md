@@ -70,6 +70,11 @@ Xray/Reality исключён (ADR-021).
 - `Profile` (новое): профиль клиента на конкретном входном узле — `protocol` (`awg`),
   `obfuscation_profile` (`compat|awg3`), `config_json`, `secret_id`, `revoked_at`,
   `share_token` (для страницы передачи).
+- `Service` (реализовано): сервис узла (`awg0`), порт, протокол, подсеть, MTU,
+  профиль обфускации, зашифрованный приватный ключ, параметры, состояние.
+- `Revision` (реализовано): номер, sha256, документ ревизии, статус применения, ошибка.
+- `ShareLink`: хэш токена, профиль, срок действия, лимит и счётчик использований.
+- `ClientStat`: срез трафика профиля (rx/tx, время рукопожатия).
 - `Revision`: `node_id`, `number`, `sha256`, `document_json`, `applied_at`, `status`, `error`.
 - `ListSource` / `ListVersion`: url, sha256, fetched_at, entries_count, license, previous_version.
 - `PortAllocation`: (node_id, port, proto) → service_id.

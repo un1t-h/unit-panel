@@ -286,19 +286,7 @@ func (p *Panel) installNode(ctx context.Context, jobID string, node *store.Node,
 	}
 
 	log.Printf("Запускаю контейнер агента (панель: %s)", panelURL)
-	run := strings.Join([]string{
-		"docker rm -f vpnpanel-agent >/dev/null 2>&1 || true;",
-		"docker run -d --name vpnpanel-agent --restart unless-stopped",
-		"--network host",
-		"--read-only --tmpfs /tmp:size=8m",
-		"--cap-drop ALL --security-opt no-new-privileges",
-		"-v /opt/vpnpanel/agent:/config:ro",
-		"-v /opt/vpnpanel/agent/state:/state",
-		"-v /etc/os-release:/host/os-release:ro",
-		"-v /var/run/docker.sock:/var/run/docker.sock",
-		imageTag,
-		"-config /config/agent.json",
-	}, " ")
+	run := agentRunCommand(imageTag)
 	if out, errOut, code, err := sshRunRoot(client, run, isRoot); err != nil || code != 0 {
 		return fail(fmt.Errorf("запуск агента: %v %s %s", err, out, errOut))
 	}
@@ -343,6 +331,75 @@ func (p *Panel) installNode(ctx context.Context, jobID string, node *store.Node,
 		_ = p.st.SetNodeSSHSecret(ctx, node.ID, nil)
 	}
 	return nil
+}
+
+// agentRunCommand — команда запуска контейнера агента (одна для установки и обновления).
+func agentRunCommand(imageTag string) string {
+	return strings.Join([]string{
+		"docker rm -f vpnpanel-agent >/dev/null 2>&1 || true;",
+		"docker run -d --name vpnpanel-agent --restart unless-stopped",
+		"--network host",
+		"--read-only --tmpfs /tmp:size=8m",
+		"--cap-drop ALL --security-opt no-new-privileges",
+		"-v /opt/vpnpanel/agent:/config:ro",
+		"-v /opt/vpnpanel/agent/state:/state",
+		"-v /opt/vpnpanel:/opt/vpnpanel",
+		"-v /etc/os-release:/host/os-release:ro",
+		"-v /var/run/docker.sock:/var/run/docker.sock",
+		imageTag,
+		"-config /config/agent.json",
+	}, " ")
+}
+
+// updateAgent обновляет бинарник агента на узле и пересоздаёт контейнер.
+func (p *Panel) updateAgent(ctx context.Context, node *store.Node, target sshTarget, log jobLog) error {
+	log.Printf("Обновляю агент на узле")
+	client, err := sshConnect(ctx, target, node.SSHHostFingerprint)
+	if err != nil {
+		return fmt.Errorf("SSH: %w", err)
+	}
+	defer client.Close()
+
+	script := "id -u; command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null && echo 1 || echo 0"
+	out, _, _, _ := sshRun(client, "sh -c "+shellQuote(script))
+	isRoot := strings.HasPrefix(out, "0")
+	if !isRoot && !strings.Contains(out, "1") {
+		return fmt.Errorf("нет root и нет sudo без пароля")
+	}
+
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	bin, err := os.ReadFile(self)
+	if err != nil {
+		return err
+	}
+	if err := sshWriteRoot(client, "/opt/vpnpanel/agent/vpnpanel", bin, "755", isRoot); err != nil {
+		return err
+	}
+	imageTag := "vpnpanel-agent:" + version.Version
+	if out, errOut, code, err := sshRunRoot(client,
+		fmt.Sprintf("docker build -q -t %s /opt/vpnpanel/agent", imageTag), isRoot); err != nil || code != 0 {
+		return fmt.Errorf("сборка образа: %v %s %s", err, out, errOut)
+	}
+	if out, errOut, code, err := sshRunRoot(client, agentRunCommand(imageTag), isRoot); err != nil || code != 0 {
+		return fmt.Errorf("запуск агента: %v %s %s", err, out, errOut)
+	}
+	log.Printf("Агент обновлён, ожидаю подключения")
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		if p.hub.online(node.ID) {
+			log.Printf("Агент снова на связи")
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+	return fmt.Errorf("агент не подключился после обновления")
 }
 
 // installDocker ставит Docker из официального репозитория.

@@ -5,6 +5,7 @@ import Login from './pages/Login';
 import Setup from './pages/Setup';
 import Overview from './pages/Overview';
 import Nodes from './pages/Nodes';
+import Clients from './pages/Clients';
 import Settings from './pages/Settings';
 import Layout, { type Page } from './components/Layout';
 
@@ -87,6 +88,7 @@ export default function App() {
     <Layout page={page} onNavigate={setPage} me={me} onLogout={logout}>
       {page === 'overview' && <Overview me={me} />}
       {page === 'nodes' && <Nodes onChanged={() => undefined} />}
+      {page === 'clients' && <Clients />}
       {page === 'settings' && <Settings me={me} onMeChanged={setMe} />}
     </Layout>
   );

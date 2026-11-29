@@ -1,0 +1,349 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api, errorText, type ClientItem, type NodeItem, type ProfileItem, type ShareInfo } from '../api';
+import { t } from '../i18n';
+
+export default function Clients() {
+  const [clients, setClients] = useState<ClientItem[]>([]);
+  const [nodes, setNodes] = useState<NodeItem[]>([]);
+  const [error, setError] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [open, setOpen] = useState<number | null>(null);
+  const [config, setConfig] = useState<{ profile: ProfileItem; conf: string; qr: string } | null>(null);
+  const [share, setShare] = useState<{ profile: ProfileItem; info: ShareInfo } | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [c, n] = await Promise.all([
+        api.get<{ clients: ClientItem[] }>('/api/clients'),
+        api.get<{ nodes: NodeItem[] }>('/api/nodes'),
+      ]);
+      setClients(c.clients ?? []);
+      setNodes(n.nodes ?? []);
+      setError('');
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const showConfig = async (profile: ProfileItem) => {
+    setError('');
+    try {
+      const res = await api.get<{ conf: string }>(`/api/profiles/${profile.id}/config`);
+      setConfig({ profile, conf: res.conf, qr: `/api/profiles/${profile.id}/qr.png` });
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const makeShare = async (profile: ProfileItem, ttl: number, uses: number) => {
+    setError('');
+    try {
+      const info = await api.post<ShareInfo>(`/api/profiles/${profile.id}/share`, {
+        ttl_minutes: ttl,
+        max_uses: uses,
+      });
+      setShare({ profile, info });
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const toggle = async (c: ClientItem) => {
+    try {
+      await api.post(`/api/clients/${c.id}/enable`, { enabled: !c.enabled });
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const remove = async (c: ClientItem) => {
+    if (!window.confirm(t('clients.remove_confirm', { name: c.name }))) return;
+    try {
+      await api.del(`/api/clients/${c.id}?confirm_name=${encodeURIComponent(c.name)}`);
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  return (
+    <div className="stack">
+      <div className="row between">
+        <h1>{t('clients.title')}</h1>
+        <button className="primary" onClick={() => setCreating(!creating)}>
+          {t('clients.add')}
+        </button>
+      </div>
+
+      {error && <p className="error">{error}</p>}
+
+      {creating && (
+        <CreateClient
+          nodes={nodes}
+          onCancel={() => setCreating(false)}
+          onDone={() => {
+            setCreating(false);
+            void load();
+          }}
+        />
+      )}
+
+      {clients.length === 0 && !creating && (
+        <div className="card">
+          <p className="muted">{t('clients.empty')}</p>
+        </div>
+      )}
+
+      <div className="stack">
+        {clients.map((c) => (
+          <div className="card" key={c.id}>
+            <div className="row between">
+              <div>
+                <h2 className="tight">{c.name}</h2>
+                <p className="muted small">{c.notes || t('clients.profiles_count', { n: c.profiles.length })}</p>
+              </div>
+              <div className="row gap">
+                <span className={`badge ${c.enabled ? 'ok' : 'info'}`}>
+                  {c.enabled ? t('clients.enabled') : t('clients.disabled')}
+                </span>
+                <button className="ghost small" onClick={() => void toggle(c)}>
+                  {c.enabled ? t('clients.disable') : t('clients.enable')}
+                </button>
+                <button className="ghost small" onClick={() => setOpen(open === c.id ? null : c.id)}>
+                  {open === c.id ? t('app.close') : t('clients.profiles')}
+                </button>
+              </div>
+            </div>
+
+            {open === c.id && (
+              <div className="stack">
+                {c.profiles.map((prof) => (
+                  <div className="profile" key={prof.id}>
+                    <div className="row between">
+                      <div>
+                        <div className="mono">{prof.address}</div>
+                        <div className="muted small">
+                          {prof.node_name} · {prof.endpoint} · {prof.obfuscation}
+                        </div>
+                      </div>
+                      {prof.revoked ? (
+                        <span className="badge info">{t('clients.revoked')}</span>
+                      ) : (
+                        <div className="row gap">
+                          <button className="ghost small" onClick={() => void showConfig(prof)}>
+                            {t('clients.config')}
+                          </button>
+                          <button className="ghost small" onClick={() => void makeShare(prof, 60, 1)}>
+                            {t('clients.link')}
+                          </button>
+                          <button
+                            className="danger small"
+                            onClick={async () => {
+                              try {
+                                await api.post(`/api/profiles/${prof.id}/revoke`);
+                                await load();
+                              } catch (e) {
+                                setError(errorText(e));
+                              }
+                            }}
+                          >
+                            {t('clients.revoke')}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <p className="muted small">
+                      ↓ {fmtBytes(prof.rx_bytes)} · ↑ {fmtBytes(prof.tx_bytes)}
+                      {prof.last_handshake ? ` · ${new Date(prof.last_handshake).toLocaleString()}` : ''}
+                    </p>
+                  </div>
+                ))}
+                <div className="row gap">
+                  <button className="ghost small" onClick={() => void remove(c)}>
+                    {t('clients.remove')}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {config && (
+        <Modal title={`${t('clients.config')} · ${config.profile.address}`} onClose={() => setConfig(null)}>
+          <div className="qr">
+            <img src={config.qr} alt="QR" width={300} height={300} />
+          </div>
+          <p className="muted small">{t('clients.scan_hint')}</p>
+          <pre className="logs">{config.conf}</pre>
+          <div className="row gap">
+            <a
+              className="btn"
+              href={`/api/profiles/${config.profile.id}/config`}
+              download={`vpn-${config.profile.address}.conf`}
+              onClick={(e) => e.preventDefault()}
+            >
+              {t('clients.download')}
+            </a>
+            <button
+              className="ghost"
+              onClick={() => {
+                const blob = new Blob([config.conf], { type: 'text/plain' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `vpn-${config.profile.address}.conf`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+            >
+              {t('clients.download')}
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {share && (
+        <Modal title={t('clients.link_title')} onClose={() => setShare(null)}>
+          <p className="muted small">
+            {t('clients.link_hint')} · {t('clients.link_expires')}:{' '}
+            {new Date(share.info.expires_at).toLocaleString()}
+          </p>
+          <pre className="logs">{window.location.origin + share.info.path}</pre>
+          <div className="row gap">
+            <button
+              className="primary"
+              onClick={() => void navigator.clipboard.writeText(window.location.origin + share.info.path)}
+            >
+              {t('app.copy')}
+            </button>
+            <a className="btn" href={share.info.path} target="_blank" rel="noreferrer">
+              {t('clients.link_open')}
+            </a>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function CreateClient({
+  nodes,
+  onCancel,
+  onDone,
+}: {
+  nodes: NodeItem[];
+  onCancel: () => void;
+  onDone: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [notes, setNotes] = useState('');
+  const [nodeID, setNodeID] = useState<number>(nodes[0]?.id ?? 0);
+  const [obf, setObf] = useState<'compat' | 'awg3'>('compat');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!nodeID && nodes.length > 0) setNodeID(nodes[0]!.id);
+  }, [nodes, nodeID]);
+
+  const online = nodes.filter((n) => n.online && n.roles.includes('entry'));
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api.post('/api/clients', { name, notes, node_id: nodeID, obfuscation: obf });
+      onDone();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="card" onSubmit={(e) => void submit(e)}>
+      <h2>{t('clients.add')}</h2>
+      <div className="grid two">
+        <label className="field">
+          <span className="label">{t('clients.name')}</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="телефон" required />
+        </label>
+        <label className="field">
+          <span className="label">{t('clients.node')}</span>
+          <select value={nodeID} onChange={(e) => setNodeID(Number(e.target.value))}>
+            {online.map((n) => (
+              <option key={n.id} value={n.id}>
+                {n.name} ({n.address})
+              </option>
+            ))}
+            {online.length === 0 && <option value={0}>{t('clients.no_nodes')}</option>}
+          </select>
+        </label>
+      </div>
+      <label className="field">
+        <span className="label">{t('clients.obfuscation')}</span>
+        <select value={obf} onChange={(e) => setObf(e.target.value as 'compat' | 'awg3')}>
+          <option value="compat">{t('clients.profile.compat')}</option>
+          <option value="awg3">{t('clients.profile.awg3')}</option>
+        </select>
+      </label>
+      <label className="field">
+        <span className="label">{t('clients.notes')}</span>
+        <input value={notes} onChange={(e) => setNotes(e.target.value)} />
+      </label>
+      {error && <p className="error">{error}</p>}
+      <div className="row gap">
+        <button className="primary" type="submit" disabled={busy || nodeID === 0}>
+          {busy ? t('app.loading') : t('clients.create')}
+        </button>
+        <button type="button" className="ghost" onClick={onCancel}>
+          {t('app.cancel')}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function Modal({
+  title,
+  children,
+  onClose,
+}: {
+  title: string;
+  children: React.ReactNode;
+  onClose: () => void;
+}) {
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal card" onClick={(e) => e.stopPropagation()}>
+        <div className="row between">
+          <h2>{title}</h2>
+          <button className="ghost small" onClick={onClose}>
+            ✕
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function fmtBytes(v: number): string {
+  if (!v) return '0 Б';
+  const units = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'];
+  let i = 0;
+  let n = v;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return `${n.toFixed(n < 10 && i > 0 ? 1 : 0)} ${units[i]}`;
+}

@@ -557,6 +557,51 @@ ul.plain li {
   padding-left: 20px;
 }
 
+/* --- клиенты и модальные окна --- */
+.profile {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--bg);
+}
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  z-index: 50;
+}
+.modal {
+  width: min(720px, 100%);
+  max-height: 88vh;
+  overflow: auto;
+}
+.qr {
+  display: flex;
+  justify-content: center;
+  margin: 8px 0;
+}
+.qr img {
+  background: #fff;
+  padding: 8px;
+  border-radius: 10px;
+  image-rendering: pixelated;
+}
+a.btn {
+  display: inline-block;
+  padding: 9px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  color: var(--fg);
+  text-decoration: none;
+  font-size: 14px;
+}
+a.btn:hover {
+  background: var(--bg-muted);
+}
+
 .codes {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));

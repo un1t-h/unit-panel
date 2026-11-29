@@ -15,6 +15,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
+COPY images/ ./images/
 COPY web/embed.go ./web/embed.go
 COPY --from=ui /src/web/dist ./web/dist
 ARG VERSION=dev
