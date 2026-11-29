@@ -336,3 +336,16 @@ export type StatusItem = {
   rx_bytes_24h: number;
   tx_bytes_24h: number;
 };
+
+export type BackupItem = {
+  name: string;
+  size: number;
+  created_at: string;
+  sha256: string;
+};
+
+export type BackupSchedule = {
+  enabled: boolean;
+  interval_hours: number;
+  keep: number;
+};

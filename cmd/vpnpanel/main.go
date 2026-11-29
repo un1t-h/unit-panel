@@ -60,6 +60,10 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	if err := panel.ApplyPendingImport(cfg.DataDir, log); err != nil {
+		log.Warn("не удалось применить импорт резервной копии", "error", err)
+	}
+
 	p, err := panel.New(ctx, cfg, log)
 	if err != nil {
 		return err

@@ -9,6 +9,7 @@ import Clients from './pages/Clients';
 import TopologyPage from './pages/Topology';
 import RoutingPage from './pages/Routing';
 import Statistics from './pages/Statistics';
+import Backups from './pages/Backups';
 import Settings from './pages/Settings';
 import Layout, { type Page } from './components/Layout';
 
@@ -95,6 +96,7 @@ export default function App() {
       {page === 'topology' && <TopologyPage />}
       {page === 'routing' && <RoutingPage />}
       {page === 'stats' && <Statistics />}
+      {page === 'backups' && <Backups />}
       {page === 'settings' && <Settings me={me} onMeChanged={setMe} />}
     </Layout>
   );

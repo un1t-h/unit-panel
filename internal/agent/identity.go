@@ -211,6 +211,41 @@ func (a *Agent) loadOrCreateKey() (*ecdsa.PrivateKey, []byte, error) {
 	return key, keyPEM, nil
 }
 
+// savePanelURLs сохраняет новые адреса панели в состояние агента.
+func (a *Agent) savePanelURLs(urls []string) error {
+	raw, err := json.MarshalIndent(map[string]any{"urls": urls}, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(a.cfg.StateDir, "panel.json")
+	if err := os.MkdirAll(a.cfg.StateDir, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		return err
+	}
+	a.cfg.PanelURLs = urls
+	if len(urls) > 0 {
+		a.cfg.PanelURL = urls[0]
+	}
+	return nil
+}
+
+// loadPanelURLs подхватывает адреса, сохранённые при переносе панели.
+func loadPanelURLs(stateDir, current string) (string, []string) {
+	raw, err := os.ReadFile(filepath.Join(stateDir, "panel.json"))
+	if err != nil {
+		return current, nil
+	}
+	var saved struct {
+		URLs []string `json:"urls"`
+	}
+	if err := json.Unmarshal(raw, &saved); err != nil || len(saved.URLs) == 0 {
+		return current, nil
+	}
+	return saved.URLs[0], saved.URLs
+}
+
 // baseURL превращает адрес панели в https-базу.
 func (a *Agent) baseURL() string {
 	u := a.cfg.PanelURL
@@ -315,20 +350,39 @@ func postJSONWith(ctx context.Context, client *http.Client, url string, in, out 
 	return nil
 }
 
-// dial открывает WebSocket поверх mTLS.
+// dial открывает WebSocket поверх mTLS, перебирая известные адреса панели.
 func (a *Agent) dial(ctx context.Context) (*websocket.Conn, error) {
 	tcfg, err := a.tlsConfig()
 	if err != nil {
 		return nil, err
 	}
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: tcfg}}
-	dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	ws, _, err := websocket.Dial(dctx, a.wsURL(), &websocket.DialOptions{HTTPClient: client})
-	if err != nil {
-		return nil, fmt.Errorf("подключение к панели: %w", err)
+
+	candidates := append([]string{}, a.cfg.PanelURLs...)
+	if a.cfg.PanelURL != "" {
+		candidates = append(candidates, a.cfg.PanelURL)
 	}
-	return ws, nil
+	seen := map[string]bool{}
+	var lastErr error
+	for _, base := range candidates {
+		if base == "" || seen[base] {
+			continue
+		}
+		seen[base] = true
+		wsURL := strings.TrimSuffix(strings.Replace(strings.Replace(base, "wss://", "https://", 1),
+			"ws://", "http://", 1), "/") + "/api/agent/connect"
+		dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		ws, _, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{HTTPClient: client})
+		cancel()
+		if err == nil {
+			return ws, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = errors.New("нет адресов панели")
+	}
+	return nil, fmt.Errorf("подключение к панели: %w", lastErr)
 }
 
 // serverName извлекает имя из URL панели.

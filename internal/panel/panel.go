@@ -178,6 +178,7 @@ func (p *Panel) Serve(ctx context.Context) error {
 	go p.janitor(ctx)
 	go p.statsLoop2(ctx)
 	go p.listsLoop(ctx)
+	go p.backupLoop(ctx)
 
 	for {
 		select {

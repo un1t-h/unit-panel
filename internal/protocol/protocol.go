@@ -21,12 +21,13 @@ const (
 
 // Имена команд (белый список операций, ТЗ §4.3).
 const (
-	CmdPing     = "ping"
-	CmdStatus   = "status"
-	CmdCollect  = "collect"
-	CmdLogs     = "logs"
-	CmdApply    = "apply"
-	CmdRollback = "rollback"
+	CmdPing           = "ping"
+	CmdStatus         = "status"
+	CmdCollect        = "collect"
+	CmdLogs           = "logs"
+	CmdApply          = "apply"
+	CmdRollback       = "rollback"
+	CmdPanelEndpoints = "panel.endpoints"
 )
 
 // Envelope — конверт любого сообщения.

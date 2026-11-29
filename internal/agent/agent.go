@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,6 +34,8 @@ type Config struct {
 	CAFile string `json:"ca_file"`
 	// Name — имя узла (для журналов).
 	Name string `json:"name"`
+	// PanelURLs — дополнительные адреса панели (после переноса).
+	PanelURLs []string `json:"panel_urls,omitempty"`
 }
 
 // LoadConfig читает конфигурацию из файла.
@@ -48,8 +51,13 @@ func LoadConfig(path string) (Config, error) {
 	if cfg.StateDir == "" {
 		cfg.StateDir = filepath.Dir(path)
 	}
-	if cfg.PanelURL == "" {
+	if cfg.PanelURL == "" && len(cfg.PanelURLs) == 0 {
 		return Config{}, errors.New("в конфигурации нет panel_url")
+	}
+	primary, urls := loadPanelURLs(cfg.StateDir, cfg.PanelURL)
+	cfg.PanelURL = primary
+	if len(urls) > 0 {
+		cfg.PanelURLs = urls
 	}
 	return cfg, nil
 }
@@ -266,6 +274,31 @@ func (a *Agent) execute(ctx context.Context, cmd protocol.Command) protocol.Resu
 		return protocol.Result{OK: true, Data: raw}
 	case protocol.CmdRollback:
 		return protocol.Result{Error: "откат выполняется применением предыдущей ревизии"}
+	case protocol.CmdPanelEndpoints:
+		var args struct {
+			URLs []string `json:"urls"`
+		}
+		if len(cmd.Args) > 0 {
+			_ = json.Unmarshal(cmd.Args, &args)
+		}
+		if len(args.URLs) == 0 {
+			return protocol.Result{Error: "не переданы адреса панели"}
+		}
+		if err := a.savePanelURLs(args.URLs); err != nil {
+			return protocol.Result{Error: err.Error()}
+		}
+		a.log.Info("получены новые адреса панели", "urls", strings.Join(args.URLs, ","))
+		// Рвём текущее соединение, чтобы переподключиться по новому адресу.
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			a.mu.Lock()
+			ws := a.conn
+			a.mu.Unlock()
+			if ws != nil {
+				_ = ws.Close(websocket.StatusNormalClosure, "смена адреса панели")
+			}
+		}()
+		return protocol.Result{OK: true}
 	case "awg.dump":
 		var args struct {
 			Container string `json:"container"`

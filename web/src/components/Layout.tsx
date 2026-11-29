@@ -4,7 +4,7 @@ import { t } from '../i18n';
 import { applyTheme, currentTheme, type Theme } from '../theme';
 import type { Me } from '../api';
 
-export type Page = 'overview' | 'nodes' | 'clients' | 'topology' | 'routing' | 'stats' | 'settings';
+export type Page = 'overview' | 'nodes' | 'clients' | 'topology' | 'routing' | 'stats' | 'backups' | 'settings';
 
 type NavItem = {
   id: Page | null;
@@ -19,7 +19,7 @@ const nav: NavItem[] = [
   { id: 'topology', label: t('nav.topology') },
   { id: 'routing', label: t('nav.routing') },
   { id: 'stats', label: t('nav.stats') },
-  { id: null, label: t('nav.backups'), hint: t('nav.soon') },
+  { id: 'backups', label: t('nav.backups') },
   { id: 'settings', label: t('nav.settings') },
 ];
 

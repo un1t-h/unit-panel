@@ -178,3 +178,10 @@ func (s *Store) AllSettings(ctx context.Context) (map[string]string, error) {
 	}
 	return out, rows.Err()
 }
+
+// SaveBackup фиксирует созданную резервную копию.
+func (s *Store) SaveBackup(ctx context.Context, name string, size int64, sha, status, errMsg string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO backup(created_at, path, size_bytes, sha256, status, error)
+		VALUES(?, ?, ?, ?, ?, ?)`, now(), name, size, sha, status, errMsg)
+	return err
+}
