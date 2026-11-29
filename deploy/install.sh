@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+# Установщик панели. Поддерживает Ubuntu и Debian.
+#
+#   ./install.sh --listen 127.0.0.1:8443
+#   ./install.sh --listen 192.168.0.10:8443 --tls auto
+#
+# Скрипт идемпотентен: повторный запуск обновляет compose-файл и перезапускает контейнер,
+# не трогая каталог данных.
+set -euo pipefail
+
+DIR="/opt/vpnpanel"
+LISTEN="127.0.0.1:8443"
+TLS="off"
+MODE="separate"
+IMAGE="vpnpanel:0.1.0"
+INSTALL_DOCKER=1
+FORCE=0
+
+usage() {
+  cat <<'EOF'
+Установка панели управления VPN-инфраструктурой.
+
+Параметры:
+  --dir PATH           каталог установки (по умолчанию /opt/vpnpanel)
+  --listen ADDR:PORT   адрес прослушивания панели (по умолчанию 127.0.0.1:8443)
+  --tls off|auto       HTTPS с самоподписанным сертификатом (по умолчанию off)
+  --mode separate|node где стоит панель (по умолчанию separate)
+  --image IMAGE        образ панели (по умолчанию vpnpanel:0.1.0)
+  --no-docker-install  не устанавливать Docker, только проверить наличие
+  --force              перезаписать compose-файл без предупреждения
+  -h, --help           эта справка
+
+Примеры:
+  ./install.sh
+  ./install.sh --listen 192.168.0.10:8443 --tls auto
+  ./install.sh --dir /srv/vpnpanel --mode node
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dir) DIR="$2"; shift 2 ;;
+    --listen) LISTEN="$2"; shift 2 ;;
+    --tls) TLS="$2"; shift 2 ;;
+    --mode) MODE="$2"; shift 2 ;;
+    --image) IMAGE="$2"; shift 2 ;;
+    --no-docker-install) INSTALL_DOCKER=0; shift ;;
+    --force) FORCE=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "неизвестный параметр: $1" >&2; usage; exit 1 ;;
+  esac
+done
+
+log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
+die()  { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
+
+[[ $EUID -eq 0 ]] || die "запустите от root: sudo ./install.sh"
+
+if [[ ! -r /etc/os-release ]]; then
+  die "не удалось определить ОС (нет /etc/os-release)"
+fi
+. /etc/os-release
+case "${ID:-}" in
+  ubuntu|debian) ;;
+  *) die "поддерживаются Ubuntu и Debian, обнаружено: ${ID:-неизвестно}" ;;
+esac
+CODENAME="${VERSION_CODENAME:-}"
+[[ -n "$CODENAME" ]] || die "не удалось определить кодовое имя релиза"
+
+case "$TLS" in off|auto) ;; *) die "--tls: допустимо off или auto" ;; esac
+case "$MODE" in separate|node) ;; *) die "--mode: допустимо separate или node" ;; esac
+[[ "$LISTEN" == *:* ]] || die "--listen должен быть в виде адрес:порт"
+
+have_docker() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }
+
+install_docker() {
+  log "Docker не найден, устанавливаю из официального репозитория"
+  apt-get update -qq
+  apt-get install -y -qq ca-certificates curl gnupg >/dev/null
+  install -m 0755 -d /etc/apt/keyrings
+  if [[ ! -s /etc/apt/keyrings/docker.asc ]]; then
+    curl -fsSL "https://download.docker.com/linux/${ID}/gpg" -o /etc/apt/keyrings/docker.asc
+    chmod a+r /etc/apt/keyrings/docker.asc
+  fi
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/${ID} ${CODENAME} stable" \
+    > /etc/apt/sources.list.d/docker.list
+  apt-get update -qq
+  apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
+  systemctl enable --now docker >/dev/null 2>&1 || true
+}
+
+if command -v docker >/dev/null 2>&1; then
+  log "Docker уже установлен: $(docker --version)"
+  if ! docker compose version >/dev/null 2>&1; then
+    die "нет плагина docker compose — установите пакет docker-compose-plugin"
+  fi
+  systemctl is-active --quiet docker || systemctl start docker
+else
+  [[ $INSTALL_DOCKER -eq 1 ]] || die "Docker не установлен, а --no-docker-install задан"
+  install_docker
+fi
+
+COMPOSE="docker compose"
+$COMPOSE version >/dev/null 2>&1 || die "docker compose недоступен"
+
+log "Каталог установки: $DIR"
+mkdir -p "$DIR/data"
+chmod 700 "$DIR/data"
+
+if [[ ! -f "$DIR/data/master.key" ]]; then
+  log "Генерирую мастер-ключ"
+  umask 077
+  head -c 32 /dev/urandom | base64 | tr -d '\n' > "$DIR/data/master.key"
+  echo >> "$DIR/data/master.key"
+  umask 022
+fi
+chmod 600 "$DIR/data/master.key"
+# Контейнер работает от непривилегированного пользователя 10001.
+chown -R 10001:10001 "$DIR/data"
+
+COMPOSE_FILE="$DIR/docker-compose.yml"
+if [[ -f "$COMPOSE_FILE" && $FORCE -eq 0 ]]; then
+  warn "compose-файл существует, обновляю его (каталог данных не затрагивается)"
+fi
+
+cat > "$COMPOSE_FILE" <<YAML
+# Сгенерировано install.sh $(date -u +%Y-%m-%dT%H:%M:%SZ)
+services:
+  panel:
+    image: ${IMAGE}
+    container_name: vpnpanel
+    restart: unless-stopped
+    network_mode: host
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      VPNPANEL_DATA_DIR: /data
+      VPNPANEL_LISTEN: "${LISTEN}"
+      VPNPANEL_TLS: "${TLS}"
+      VPNPANEL_MODE: "${MODE}"
+      VPNPANEL_LOG_LEVEL: info
+    volumes:
+      - ${DIR}/data:/data
+    tmpfs:
+      - /tmp:size=16m
+YAML
+chmod 600 "$COMPOSE_FILE"
+
+log "Запускаю панель"
+cd "$DIR"
+$COMPOSE pull -q 2>/dev/null || true
+$COMPOSE up -d
+
+log "Ожидаю готовность"
+READY=0
+for _ in $(seq 1 40); do
+  status="$(docker inspect -f '{{.State.Health.Status}}' vpnpanel 2>/dev/null || echo none)"
+  if [[ "$status" == "healthy" ]]; then
+    READY=1
+    break
+  fi
+  if [[ "$status" == "none" ]]; then
+    # Образ без HEALTHCHECK: проверяем, что контейнер хотя бы работает.
+    if [[ "$(docker inspect -f '{{.State.Running}}' vpnpanel 2>/dev/null)" == "true" ]]; then
+      READY=1
+    fi
+  fi
+  sleep 1
+done
+if [[ $READY -eq 0 ]]; then
+  warn "панель не сообщает о готовности — журнал:"
+  docker logs --tail 20 vpnpanel 2>&1 | sed 's/^/    /' || true
+else
+  log "Панель отвечает"
+fi
+
+TOKEN_FILE="$DIR/data/setup-token"
+TOKEN=""
+if [[ -f "$TOKEN_FILE" ]]; then
+  TOKEN="$(tr -d '\n' < "$TOKEN_FILE")"
+fi
+
+HOST="${LISTEN%:*}"
+PORT="${LISTEN##*:}"
+SCHEME="http"
+[[ "$TLS" == "auto" ]] && SCHEME="https"
+[[ "$HOST" == "0.0.0.0" || "$HOST" == "::" ]] && SHOW_HOST="<адрес-сервера>"
+[[ "$HOST" != "0.0.0.0" && "$HOST" != "::" ]] && SHOW_HOST="$HOST"
+
+cat <<EOF
+
+Панель установлена.
+
+  Адрес:        ${SCHEME}://${SHOW_HOST}:${PORT}
+  Каталог:      ${DIR}
+  Состояние:    ${DIR}/data (включая master.key — сохраните его в надёжном месте)
+  Compose:      ${COMPOSE_FILE}
+
+EOF
+
+if [[ -n "$TOKEN" ]]; then
+  cat <<EOF
+  Код первичной настройки (одноразовый):
+
+      ${TOKEN}
+
+  Откройте панель в браузере и введите этот код. Если панель слушает 127.0.0.1,
+  подключитесь через SSH-туннель:
+
+      ssh -L ${PORT}:127.0.0.1:${PORT} <пользователь>@<сервер>
+
+  и откройте ${SCHEME}://127.0.0.1:${PORT}
+
+EOF
+else
+  warn "файл с кодом настройки не найден (панель, возможно, уже настроена)"
+fi
+
+cat <<EOF
+  Полезные команды:
+
+      cd ${DIR} && docker compose logs -f
+      cd ${DIR} && docker compose restart
+      cd ${DIR} && docker compose pull && docker compose up -d
+
+EOF

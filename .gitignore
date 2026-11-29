@@ -1,0 +1,23 @@
+# Тулчейн для локальной сборки (скачивается при необходимости)
+.toolchain/
+
+# Сборка
+bin/
+web/node_modules/
+web/dist/assets/
+web/dist/*.js
+web/dist/*.css
+web/dist/*.map
+
+# Данные и секреты
+data/
+*.db
+*.db-wal
+*.db-shm
+master.key
+setup-token
+*.vpb
+
+# Прочее
+.DS_Store
+*.log

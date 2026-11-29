@@ -1,0 +1,129 @@
+export type ApiError = {
+  status: number;
+  code: string;
+  message: string;
+};
+
+let csrfToken = '';
+
+export function setCsrf(token: string): void {
+  csrfToken = token;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
+
+  const res = await fetch(path, {
+    method,
+    headers,
+    credentials: 'same-origin',
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+  const text = await res.text();
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text) as unknown;
+    } catch {
+      data = null;
+    }
+  }
+
+  if (!res.ok) {
+    const obj = (data ?? {}) as { code?: string; message?: string };
+    throw {
+      status: res.status,
+      code: obj.code ?? 'error',
+      message: obj.message ?? 'Ошибка запроса',
+    } satisfies ApiError;
+  }
+  return data as T;
+}
+
+export const api = {
+  get: <T>(path: string) => request<T>('GET', path),
+  post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
+  put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
+  del: <T>(path: string) => request<T>('DELETE', path),
+};
+
+export function isApiError(e: unknown): e is ApiError {
+  return typeof e === 'object' && e !== null && 'code' in e && 'status' in e;
+}
+
+export function errorText(e: unknown): string {
+  if (isApiError(e)) return e.message;
+  if (e instanceof Error) return e.message;
+  return 'Неизвестная ошибка';
+}
+
+export type SetupStatus = {
+  needs_setup: boolean;
+  version: string;
+  protocol_version: number;
+};
+
+export type Me = {
+  username: string;
+  csrf: string;
+  totp_enabled: boolean;
+  recovery_codes_left: number;
+  session_expires_at: string;
+};
+
+export type SystemInfo = {
+  version: string;
+  version_full: string;
+  protocol_version: number;
+  mode: string;
+  listen: string;
+  tls: boolean;
+  public_warning: boolean;
+  data_dir: string;
+  schema_version: number;
+  started_at: string;
+  now: string;
+};
+
+export type AccessInfo = {
+  listen: string;
+  kind: string;
+  tls: boolean;
+  public_warning: boolean;
+  mode: string;
+  ssh_hint: string;
+};
+
+export type SessionItem = {
+  id: string;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  ip: string;
+  user_agent: string;
+  current: boolean;
+};
+
+export type AuditItem = {
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  target: string;
+  result: string;
+  details: string;
+  ip: string;
+  user_agent: string;
+};
+
+export type EventItem = {
+  id: number;
+  at: string;
+  type: string;
+  severity: string;
+  message: string;
+  details: string;
+};

@@ -1,0 +1,91 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api, errorText, setCsrf, type Me, type SetupStatus } from './api';
+import { t } from './i18n';
+import Login from './pages/Login';
+import Setup from './pages/Setup';
+import Overview from './pages/Overview';
+import Settings from './pages/Settings';
+import Layout, { type Page } from './components/Layout';
+
+type Phase = 'loading' | 'setup' | 'login' | 'ready' | 'error';
+
+export default function App() {
+  const [phase, setPhase] = useState<Phase>('loading');
+  const [me, setMe] = useState<Me | null>(null);
+  const [page, setPage] = useState<Page>('overview');
+  const [error, setError] = useState('');
+
+  const bootstrap = useCallback(async () => {
+    setError('');
+    try {
+      const status = await api.get<SetupStatus>('/api/setup/status');
+      if (status.needs_setup) {
+        setPhase('setup');
+        return;
+      }
+      const profile = await api.get<Me>('/api/me');
+      setCsrf(profile.csrf);
+      setMe(profile);
+      setPhase('ready');
+    } catch (e) {
+      if (typeof e === 'object' && e !== null && 'status' in e && e.status === 401) {
+        setPhase('login');
+        return;
+      }
+      setError(errorText(e));
+      setPhase('error');
+    }
+  }, []);
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  const onLoggedIn = useCallback(async () => {
+    await bootstrap();
+  }, [bootstrap]);
+
+  const logout = useCallback(async () => {
+    try {
+      await api.post('/api/logout');
+    } catch {
+      /* сессия могла уже истечь */
+    }
+    setMe(null);
+    setCsrf('');
+    setPhase('login');
+  }, []);
+
+  if (phase === 'loading') {
+    return <div className="centered muted">{t('app.loading')}</div>;
+  }
+
+  if (phase === 'error') {
+    return (
+      <div className="centered">
+        <div className="card narrow">
+          <h1>{t('app.network_error')}</h1>
+          <p className="muted">{error}</p>
+          <button className="primary" onClick={() => void bootstrap()}>
+            {t('app.retry')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === 'setup') {
+    return <Setup onFinished={() => void bootstrap()} />;
+  }
+
+  if (phase === 'login' || !me) {
+    return <Login onSuccess={onLoggedIn} />;
+  }
+
+  return (
+    <Layout page={page} onNavigate={setPage} me={me} onLogout={logout}>
+      {page === 'overview' && <Overview me={me} />}
+      {page === 'settings' && <Settings me={me} onMeChanged={setMe} />}
+    </Layout>
+  );
+}
