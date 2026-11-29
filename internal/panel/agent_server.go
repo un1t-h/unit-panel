@@ -144,6 +144,12 @@ type agentConfig struct {
 // ensureAgentTLS готовит сертификат mTLS-слушателя с IP текущих интерфейсов.
 func (p *Panel) ensureAgentTLS() (tls.Certificate, error) {
 	ips := localIPs()
+	// В режиме bridge контейнер не видит адрес хоста — добавляем адрес публикации.
+	for _, h := range p.cfg.TLSHosts {
+		if ip := net.ParseIP(h); ip != nil {
+			ips = append(ips, ip)
+		}
+	}
 	fingerprint := strings.Join(ipStrings(ips), ",")
 
 	p.mu.Lock()

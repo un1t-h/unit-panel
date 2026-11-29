@@ -31,8 +31,12 @@ const (
 
 // Config — статическая конфигурация процесса.
 type Config struct {
-	DataDir     string
-	Listen      string
+	DataDir string
+	Listen  string
+	// Published — адрес, по которому панель доступна снаружи (Docker публикует порт).
+	Published string
+	// TLSHosts — дополнительные имена/IP для сертификата панели.
+	TLSHosts    []string
 	AgentListen string
 	TLS         TLSMode
 	TLSCert     string
@@ -47,6 +51,8 @@ func FromEnv() (Config, error) {
 	c := Config{
 		DataDir:     env("VPNPANEL_DATA_DIR", "/data"),
 		Listen:      env("VPNPANEL_LISTEN", "127.0.0.1:8443"),
+		Published:   env("VPNPANEL_PUBLISHED", ""),
+		TLSHosts:    splitEnv("VPNPANEL_TLS_HOSTS"),
 		AgentListen: env("VPNPANEL_AGENT_LISTEN", "0.0.0.0:8444"),
 		TLS:         TLSMode(strings.ToLower(env("VPNPANEL_TLS", string(TLSOff)))),
 		TLSCert:     env("VPNPANEL_TLS_CERT", ""),
@@ -113,6 +119,22 @@ func (c Config) IsPublicListen() bool {
 // isPrivate возвращает true для loopback, link-local и приватных диапазонов.
 func isPrivate(ip net.IP) bool {
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+}
+
+// splitEnv разбирает список через запятую/пробел.
+func splitEnv(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	fields := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' })
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if v := strings.TrimSpace(f); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func env(key, def string) string {

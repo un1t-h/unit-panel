@@ -155,6 +155,10 @@ case "$TLS" in off|auto) ;; *) die "--tls: допустимо off или auto" ;
 case "$MODE" in separate|node) ;; *) die "--mode: допустимо separate или node" ;; esac
 resolve_listen
 
+# Адрес публикации нужен и для compose, и для итогового вывода.
+HOST="${LISTEN%:*}"
+PORT="${LISTEN##*:}"
+
 have_docker() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }
 
 install_docker() {
@@ -230,7 +234,9 @@ services:
     image: ${IMAGE}
     container_name: vpnpanel
     restart: unless-stopped
-    network_mode: host
+    ports:
+      - "${HOST}:${PORT}:8443"
+      - "${HOST}:8444:8444"
     user: "10001:10001"
     read_only: true
     security_opt:
@@ -239,7 +245,9 @@ services:
       - ALL
     environment:
       VPNPANEL_DATA_DIR: /data
-      VPNPANEL_LISTEN: "${LISTEN}"
+      VPNPANEL_LISTEN: "0.0.0.0:8443"
+      VPNPANEL_PUBLISHED: "${LISTEN}"
+      VPNPANEL_TLS_HOSTS: "${HOST}"
       VPNPANEL_TLS: "${TLS}"
       VPNPANEL_MODE: "${MODE}"
       VPNPANEL_LOG_LEVEL: info
@@ -259,10 +267,13 @@ cat > "$DIR/run.sh" <<RUNEOF
 set -e
 docker rm -f vpnpanel >/dev/null 2>&1 || true
 exec docker run -d --name vpnpanel --restart unless-stopped \\
-  --network host --user 10001:10001 --read-only \\
+  -p ${HOST}:${PORT}:8443 -p ${HOST}:8444:8444 \\
+  --user 10001:10001 --read-only \\
   --security-opt no-new-privileges --cap-drop ALL \\
   -e VPNPANEL_DATA_DIR=/data \\
-  -e VPNPANEL_LISTEN=${LISTEN} \\
+  -e VPNPANEL_LISTEN=0.0.0.0:8443 \\
+  -e VPNPANEL_PUBLISHED=${LISTEN} \\
+  -e VPNPANEL_TLS_HOSTS=${HOST} \\
   -e VPNPANEL_TLS=${TLS} \\
   -e VPNPANEL_MODE=${MODE} \\
   -e VPNPANEL_LOG_LEVEL=info \\
@@ -276,6 +287,9 @@ log "Запускаю панель"
 cd "$DIR"
 if [[ $HAVE_COMPOSE -eq 1 ]]; then
   docker compose pull -q 2>/dev/null || true
+  # Контейнер мог быть создан другим способом (docker run) или с прежней сетью —
+  # убираем его, чтобы compose создал свой без конфликта имён.
+  docker rm -f vpnpanel >/dev/null 2>&1 || true
   docker compose up -d
 else
   "$DIR/run.sh" >/dev/null
@@ -325,7 +339,6 @@ if [[ $GROUP_ADDED -eq 1 ]]; then
   DOCKER_HINT="после перелогина sudo не понадобится"
 fi
 
-HOST="${LISTEN%:*}"
 HOST_IS_LOCAL=0
 [[ "$HOST" == "127.0.0.1" || "$HOST" == "localhost" ]] && HOST_IS_LOCAL=1
 PORT="${LISTEN##*:}"

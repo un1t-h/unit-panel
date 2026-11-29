@@ -94,6 +94,25 @@ function AccessTab({ onNotice }: { onNotice: (s: string) => void }) {
     }
   };
 
+  if (info && !info.rebind_allowed) {
+    return (
+      <div className="card">
+        <h2>{t('settings.access.title')}</h2>
+        <dl className="grid compact">
+          <div>
+            <dt>{t('settings.access.listen')}</dt>
+            <dd className="mono">{info.listen}</dd>
+          </div>
+          <div>
+            <dt>{t('settings.access.tls')}</dt>
+            <dd>{info.tls ? 'да' : 'нет'}</dd>
+          </div>
+        </dl>
+        <p className="muted small">{t('settings.access.published_hint')}</p>
+      </div>
+    );
+  }
+
   return (
     <form className="card" onSubmit={(e) => void save(e)}>
       <h2>{t('settings.access.title')}</h2>

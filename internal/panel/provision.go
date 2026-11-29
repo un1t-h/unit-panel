@@ -462,12 +462,30 @@ docker version --format '{{.Server.Version}}'
 
 // agentURLFor определяет адрес панели для агента узла.
 func (p *Panel) agentURLFor(nodeAddress string) string {
-	host := p.localAddressFor(nodeAddress)
+	host := p.publishedHost()
+	if host == "" {
+		host = p.localAddressFor(nodeAddress)
+	}
 	_, port, err := net.SplitHostPort(p.agentListen)
 	if err != nil || port == "" {
 		port = "8444"
 	}
 	return "https://" + net.JoinHostPort(host, port)
+}
+
+// publishedHost возвращает хост, по которому панель доступна извне контейнера.
+func (p *Panel) publishedHost() string {
+	if p.cfg.Published == "" {
+		return ""
+	}
+	host, _, err := net.SplitHostPort(p.cfg.Published)
+	if err != nil {
+		return p.cfg.Published
+	}
+	if host == "0.0.0.0" || host == "::" || host == "" {
+		return ""
+	}
+	return host
 }
 
 // localAddressFor выбирает локальный адрес, которым панель видит узел.

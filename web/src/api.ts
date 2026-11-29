@@ -95,6 +95,8 @@ export type AccessInfo = {
   public_warning: boolean;
   mode: string;
   ssh_hint: string;
+  published: boolean;
+  rebind_allowed: boolean;
 };
 
 export type SessionItem = {

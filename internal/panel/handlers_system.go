@@ -72,7 +72,7 @@ func (p *Panel) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 // accessInfo описывает, как панель доступна сейчас и какие режимы допустимы.
 func (p *Panel) accessInfo() map[string]any {
-	addr := p.Listener()
+	addr := p.DisplayAddress()
 	host, _, _ := net.SplitHostPort(addr)
 	kind := "local"
 	if ip := net.ParseIP(host); ip != nil {
@@ -93,7 +93,9 @@ func (p *Panel) accessInfo() map[string]any {
 		"tls":            p.tlsEnabled(),
 		"public_warning": p.publicListenWarning(),
 		"mode":           string(p.cfg.Mode),
-		"ssh_hint":       "ssh -L " + portOf(addr) + ":127.0.0.1:" + portOf(addr) + " <user>@<сервер>",
+		"published":      p.cfg.Published != "",
+		"rebind_allowed": p.cfg.Published == "",
+		"ssh_hint":       "ssh -L " + portOf(addr) + ":" + addr + " <user>@<сервер>",
 	}
 }
 
@@ -116,6 +118,11 @@ type accessRequest struct {
 }
 
 func (p *Panel) handleAccessPut(w http.ResponseWriter, r *http.Request) {
+	if p.cfg.Published != "" {
+		writeErr(w, http.StatusConflict, "managed_by_installer",
+			"адрес задан при установке (Docker публикует порт). Измените его: sudo ./deploy/install.sh --listen <адрес:порт>")
+		return
+	}
 	var req accessRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", "некорректный запрос")

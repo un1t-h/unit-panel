@@ -129,6 +129,14 @@ func (p *Panel) Close() error {
 	return p.st.Close()
 }
 
+// DisplayAddress — адрес, который видит пользователь (снаружи контейнера).
+func (p *Panel) DisplayAddress() string {
+	if p.cfg.Published != "" {
+		return p.cfg.Published
+	}
+	return p.Listener()
+}
+
 // Listener возвращает текущий адрес прослушивания.
 func (p *Panel) Listener() string {
 	p.mu.Lock()
@@ -287,7 +295,7 @@ func (p *Panel) ensureTLSCert(addr string) (tls.Certificate, error) {
 	if _, err := os.Stat(certPath); err == nil {
 		return tls.LoadX509KeyPair(certPath, keyPath)
 	}
-	certPEM, keyPEM, err := selfSigned(addr, p.cfg.DataDir)
+	certPEM, keyPEM, err := selfSigned(addr, p.cfg.TLSHosts)
 	if err != nil {
 		return tls.Certificate{}, err
 	}
@@ -303,7 +311,7 @@ func (p *Panel) ensureTLSCert(addr string) (tls.Certificate, error) {
 	return tls.X509KeyPair(certPEM, keyPEM)
 }
 
-func selfSigned(addr, dataDir string) (certPEM, keyPEM []byte, err error) {
+func selfSigned(addr string, extraHosts []string) (certPEM, keyPEM []byte, err error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, nil, err
@@ -342,6 +350,14 @@ func selfSigned(addr, dataDir string) (certPEM, keyPEM []byte, err error) {
 	default:
 		tmpl.DNSNames = append(tmpl.DNSNames, host)
 	}
+	// Имена/IP, по которым панель доступна снаружи (Docker публикует порт).
+	for _, h := range extraHosts {
+		if ip := net.ParseIP(h); ip != nil {
+			addIP(ip)
+		} else if h != "" {
+			tmpl.DNSNames = append(tmpl.DNSNames, h)
+		}
+	}
 	tmpl.DNSNames = append(tmpl.DNSNames, "localhost")
 	addIP(net.IPv4(127, 0, 0, 1))
 	addIP(net.IPv6loopback)
@@ -356,7 +372,6 @@ func selfSigned(addr, dataDir string) (certPEM, keyPEM []byte, err error) {
 	}
 	certPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	keyPEM = pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
-	_ = dataDir
 	return certPEM, keyPEM, nil
 }
 
@@ -421,7 +436,7 @@ func (p *Panel) info(ctx context.Context) map[string]any {
 		"version_full":     version.String(),
 		"protocol_version": version.ProtocolVersion,
 		"mode":             string(p.cfg.Mode),
-		"listen":           p.Listener(),
+		"listen":           p.DisplayAddress(),
 		"tls":              p.tlsEnabled(),
 		"public_warning":   p.publicListenWarning(),
 		"data_dir":         p.cfg.DataDir,

@@ -142,6 +142,7 @@ const ru = {
   'settings.access.public_confirm':
     'Адрес публичный. Панель станет доступна из интернета — включайте только вместе с HTTPS.',
   'settings.access.ssh_hint': 'Доступ через SSH-туннель',
+  'settings.access.published_hint': 'Адрес задан при установке: порт публикует Docker. Чтобы изменить его, выполните sudo ./deploy/install.sh --listen <адрес:порт>.',
   'settings.access.saved': 'Сохранено. Если адрес изменился, переподключитесь по новому адресу.',
   'settings.access.warning_public': 'Публичный адрес без HTTPS запрещён',
   'settings.password.title': 'Смена пароля',
