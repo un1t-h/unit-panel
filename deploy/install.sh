@@ -224,7 +224,9 @@ services:
     tmpfs:
       - /tmp:size=16m
 YAML
-chmod 600 "$COMPOSE_FILE"
+# compose-файл не содержит секретов (они в data/), поэтому он читаем для всех:
+# иначе `docker compose` от пользователя из группы docker не сможет его открыть.
+chmod 644 "$COMPOSE_FILE"
 
 # Скрипт запуска: одинаковый для обоих способов, чтобы обновление было простым.
 cat > "$DIR/run.sh" <<RUNEOF
@@ -244,7 +246,7 @@ exec docker run -d --name vpnpanel --restart unless-stopped \\
   --tmpfs /tmp:size=16m \\
   ${IMAGE}
 RUNEOF
-chmod 700 "$DIR/run.sh"
+chmod 755 "$DIR/run.sh"
 
 log "Запускаю панель"
 cd "$DIR"
