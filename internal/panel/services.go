@@ -228,6 +228,26 @@ func (p *Panel) buildRevisionDoc(ctx context.Context, node *store.Node) ([]byte,
 			spec.Devices = []string{"/dev/net/tun"}
 			spec.Healthcheck = []string{"awg", "show", svc.Name}
 			spec.Ports = []string{fmt.Sprintf("%d/%s", svc.Port, svc.Proto)}
+		case store.ServiceTTServer:
+			files, err := p.renderTTServer(ctx, node, &svc)
+			if err != nil {
+				return nil, err
+			}
+			spec.ImageFiles = ttImageFiles(true)
+			spec.Files = files
+			ttContainerSpec(&spec, &svc, true)
+		case store.ServiceTTClient:
+			files, err := p.renderTTClient(ctx, node, &svc)
+			if err != nil {
+				return nil, err
+			}
+			spec.ImageFiles = ttImageFiles(false)
+			spec.Files = files
+			ttContainerSpec(&spec, &svc, false)
+			var ttCfg ttServiceConfig
+			if err := json.Unmarshal(svc.Config, &ttCfg); err == nil && ttCfg.ServerIP != "" {
+				spec.ExtraHosts = []string{ttCfg.Hostname + ":" + ttCfg.ServerIP}
+			}
 		default:
 			continue
 		}
@@ -254,6 +274,7 @@ type serviceDoc struct {
 	CapAdd      []string          `json:"cap_add"`
 	Devices     []string          `json:"devices"`
 	Binds       []string          `json:"binds"`
+	ExtraHosts  []string          `json:"extra_hosts,omitempty"`
 	Env         map[string]string `json:"env"`
 	Healthcheck []string          `json:"healthcheck"`
 	Labels      map[string]string `json:"labels"`

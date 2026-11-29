@@ -1,0 +1,18 @@
+# Образ клиента TrustTunnel: бинарник закреплённой версии из подписанного релиза.
+FROM debian:bookworm-slim
+ARG TT_CLIENT_VERSION=1.3.0
+ARG TT_CLIENT_SHA256=99e764bb2c080f7a60c441b51ad75fa7ec00e6c8a80afe36030af37201ba32f7
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl tar iproute2 iptables procps \
+ && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    arch="$(uname -m)"; \
+    case "$arch" in x86_64) tt_arch=x86_64 ;; aarch64|arm64) tt_arch=aarch64 ;; \
+      *) echo "неподдерживаемая архитектура: $arch" >&2; exit 1 ;; esac; \
+    url="https://github.com/TrustTunnel/TrustTunnelClient/releases/download/v${TT_CLIENT_VERSION}/trusttunnel_client-v${TT_CLIENT_VERSION}-linux-${tt_arch}.tar.gz"; \
+    curl -fsSL "$url" -o /tmp/tt.tar.gz; \
+    if [ "$tt_arch" = "x86_64" ]; then echo "${TT_CLIENT_SHA256}  /tmp/tt.tar.gz" | sha256sum -c -; fi; \
+    tar xzf /tmp/tt.tar.gz -C /tmp; \
+    install -m 0755 /tmp/trusttunnel_client-v${TT_CLIENT_VERSION}-linux-${tt_arch}/trusttunnel_client /usr/local/bin/; \
+    rm -rf /tmp/tt.tar.gz /tmp/trusttunnel_client-*
+ENTRYPOINT ["/usr/local/bin/trusttunnel_client", "-c", "/config/trusttunnel_client.toml"]

@@ -12,3 +12,13 @@ var AWGDockerfile string
 //
 //go:embed awg/entrypoint.sh
 var AWGEntrypoint string
+
+// TTServerDockerfile — образ endpoint TrustTunnel.
+//
+//go:embed tt/Dockerfile.server
+var TTServerDockerfile string
+
+// TTClientDockerfile — образ клиента TrustTunnel.
+//
+//go:embed tt/Dockerfile.client
+var TTClientDockerfile string

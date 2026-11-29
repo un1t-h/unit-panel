@@ -71,6 +71,14 @@ func (p *Panel) handler() http.Handler {
 	mux.Handle("GET /api/profiles/{id}/qr.png", p.requireSession(http.HandlerFunc(p.handleProfileQR)))
 	mux.Handle("POST /api/profiles/{id}/share", p.requireSession(http.HandlerFunc(p.handleProfileShare)))
 
+	mux.Handle("GET /api/links", p.requireSession(http.HandlerFunc(p.handleLinksList)))
+	mux.Handle("POST /api/links", p.requireSession(http.HandlerFunc(p.handleLinkCreate)))
+	mux.Handle("DELETE /api/links/{id}", p.requireSession(http.HandlerFunc(p.handleLinkDelete)))
+	mux.Handle("GET /api/topology", p.requireSession(http.HandlerFunc(p.handleTopology)))
+	mux.Handle("POST /api/chains", p.requireSession(http.HandlerFunc(p.handleChainCreate)))
+	mux.Handle("PATCH /api/chains/{id}", p.requireSession(http.HandlerFunc(p.handleChainUpdate)))
+	mux.Handle("DELETE /api/chains/{id}", p.requireSession(http.HandlerFunc(p.handleChainDelete)))
+
 	// Страница передачи конфигурации: без авторизации, доступ по одноразовому токену.
 	mux.HandleFunc("GET /s/{token}", p.handleSharePage)
 	mux.HandleFunc("GET /s/{token}/config.conf", p.handleShareConfig)

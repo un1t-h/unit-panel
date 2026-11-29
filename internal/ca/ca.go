@@ -206,11 +206,12 @@ func (c *CA) sign(tmpl *x509.Certificate, pub any, key *ecdsa.PrivateKey) (*Leaf
 		NotAfter: tmpl.NotAfter,
 	}
 	if key != nil {
-		keyDER, err := x509.MarshalECPrivateKey(key)
+		// PKCS#8 («PRIVATE KEY») понимают и Go, и rustls (TrustTunnel).
+		keyDER, err := x509.MarshalPKCS8PrivateKey(key)
 		if err != nil {
 			return nil, err
 		}
-		leaf.KeyPEM = pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+		leaf.KeyPEM = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 	}
 	return leaf, nil
 }

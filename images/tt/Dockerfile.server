@@ -1,0 +1,19 @@
+# Образ TrustTunnel endpoint: бинарник закреплённой версии из подписанного релиза.
+FROM debian:bookworm-slim
+ARG TT_VERSION=1.3.1
+ARG TT_SHA256=29fd330eafab37eb8ab668dcbd57aa8f99b46e26b268e5dc9b416a483fadca97
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl tar iproute2 \
+ && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    arch="$(uname -m)"; \
+    case "$arch" in x86_64) tt_arch=x86_64 ;; aarch64|arm64) tt_arch=aarch64 ;; \
+      *) echo "неподдерживаемая архитектура: $arch" >&2; exit 1 ;; esac; \
+    url="https://github.com/TrustTunnel/TrustTunnel/releases/download/v${TT_VERSION}/trusttunnel-v${TT_VERSION}-linux-${tt_arch}.tar.gz"; \
+    curl -fsSL "$url" -o /tmp/tt.tar.gz; \
+    if [ "$tt_arch" = "x86_64" ]; then echo "${TT_SHA256}  /tmp/tt.tar.gz" | sha256sum -c -; fi; \
+    tar xzf /tmp/tt.tar.gz -C /tmp; \
+    install -m 0755 /tmp/trusttunnel-v${TT_VERSION}-linux-${tt_arch}/trusttunnel_endpoint /usr/local/bin/; \
+    rm -rf /tmp/tt.tar.gz /tmp/trusttunnel-*
+WORKDIR /config
+ENTRYPOINT ["/usr/local/bin/trusttunnel_endpoint", "/config/vpn.toml", "/config/hosts.toml"]

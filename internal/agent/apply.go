@@ -30,6 +30,7 @@ type ServiceSpec struct {
 	CapAdd      []string          `json:"cap_add"`
 	Devices     []string          `json:"devices"`
 	Binds       []string          `json:"binds"`
+	ExtraHosts  []string          `json:"extra_hosts,omitempty"`
 	Env         map[string]string `json:"env"`
 	Healthcheck []string          `json:"healthcheck"`
 	Labels      map[string]string `json:"labels"`
@@ -130,12 +131,21 @@ func (a *Agent) writeServiceFiles(svc ServiceSpec) error {
 		return fmt.Errorf("каталог сервиса %s: %w", svc.Name, err)
 	}
 	for name, content := range svc.Files {
-		// Имя файла — только базовое, без обхода каталогов.
-		base := filepath.Base(name)
-		if base != name || base == "." || base == ".." {
+		// Вложенные пути разрешены (certs/cert.pem), выход за каталог — нет.
+		if strings.Contains(name, "..") || filepath.IsAbs(name) {
 			return fmt.Errorf("недопустимое имя файла %q", name)
 		}
-		path := filepath.Join(dir, base)
+		clean := filepath.Clean(name)
+		if clean == "." || clean == "" {
+			return fmt.Errorf("недопустимое имя файла %q", name)
+		}
+		path := filepath.Join(dir, clean)
+		if !strings.HasPrefix(path, dir+string(os.PathSeparator)) && path != dir {
+			return fmt.Errorf("недопустимый путь %q", name)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return fmt.Errorf("каталог для %s: %w", path, err)
+		}
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			return fmt.Errorf("запись %s: %w", path, err)
 		}
@@ -288,6 +298,7 @@ func (a *Agent) ensureContainer(ctx context.Context, svc ServiceSpec, name strin
 		"Env":    env,
 		"HostConfig": map[string]any{
 			"Binds":       svc.Binds,
+			"ExtraHosts":  svc.ExtraHosts,
 			"NetworkMode": networkMode,
 			"CapAdd":      svc.CapAdd,
 			"Devices":     devices,
@@ -356,6 +367,7 @@ func configHash(svc ServiceSpec) string {
 	write(strings.Join(svc.CapAdd, ","))
 	write(strings.Join(svc.Devices, ","))
 	write(strings.Join(svc.Binds, ","))
+	write(strings.Join(svc.ExtraHosts, ","))
 	write(strings.Join(svc.Healthcheck, ","))
 	for k, v := range svc.Env {
 		write(k + "=" + v)

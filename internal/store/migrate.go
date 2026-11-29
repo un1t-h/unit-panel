@@ -236,6 +236,41 @@ var migrations = []migration{
 			`CREATE INDEX client_stat_profile ON client_stat(profile_id, at)`,
 		},
 	},
+	{
+		version: 4,
+		name:    "links and chains",
+		stmts: []string{
+			`CREATE TABLE link (
+				id            INTEGER PRIMARY KEY AUTOINCREMENT,
+				name          TEXT    NOT NULL,
+				entry_node_id INTEGER NOT NULL REFERENCES node(id) ON DELETE CASCADE,
+				exit_node_id  INTEGER NOT NULL REFERENCES node(id) ON DELETE CASCADE,
+				port          INTEGER NOT NULL,
+				username      TEXT    NOT NULL,
+				password      BLOB,
+				state         TEXT    NOT NULL DEFAULT 'pending',
+				created_at    INTEGER NOT NULL,
+				updated_at    INTEGER NOT NULL,
+				UNIQUE(entry_node_id, exit_node_id, port)
+			)`,
+			`CREATE TABLE chain (
+				id            INTEGER PRIMARY KEY AUTOINCREMENT,
+				name          TEXT    NOT NULL,
+				entry_node_id INTEGER NOT NULL REFERENCES node(id) ON DELETE CASCADE,
+				exit_node_id  INTEGER NOT NULL REFERENCES node(id) ON DELETE CASCADE,
+				mode          TEXT    NOT NULL DEFAULT 'blocked-only',
+				on_failure    TEXT    NOT NULL DEFAULT 'fail-closed',
+				created_at    INTEGER NOT NULL,
+				updated_at    INTEGER NOT NULL
+			)`,
+			`CREATE TABLE chain_link (
+				chain_id INTEGER NOT NULL REFERENCES chain(id) ON DELETE CASCADE,
+				link_id  INTEGER NOT NULL REFERENCES link(id) ON DELETE CASCADE,
+				position INTEGER NOT NULL,
+				PRIMARY KEY(chain_id, link_id)
+			)`,
+		},
+	},
 }
 
 // SchemaVersion возвращает версию, которую ожидает бинарник.

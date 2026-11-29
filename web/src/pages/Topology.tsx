@@ -1,0 +1,371 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api, errorText, type ChainItem, type LinkItem, type NodeItem } from '../api';
+import { t } from '../i18n';
+
+type Topology = {
+  nodes: NodeItem[];
+  links: LinkItem[];
+  chains: ChainItem[];
+};
+
+export default function TopologyPage() {
+  const [data, setData] = useState<Topology>({ nodes: [], links: [], chains: [] });
+  const [error, setError] = useState('');
+  const [creating, setCreating] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api.get<Topology>('/api/topology');
+      setData({ nodes: res.nodes ?? [], links: res.links ?? [], chains: res.chains ?? [] });
+      setError('');
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const removeLink = async (id: number) => {
+    if (!window.confirm(t('topology.link_remove_confirm'))) return;
+    try {
+      await api.del(`/api/links/${id}`);
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  return (
+    <div className="stack">
+      <div className="row between">
+        <h1>{t('topology.title')}</h1>
+        <button className="primary" onClick={() => setCreating(!creating)}>
+          {t('topology.add_link')}
+        </button>
+      </div>
+
+      {error && <p className="error">{error}</p>}
+
+      <div className="card">
+        <h2>{t('topology.nodes')}</h2>
+        <div className="row gap">
+          {data.nodes.map((n) => (
+            <span key={n.id} className={`node-chip ${n.online ? 'online' : 'offline'}`}>
+              <strong>{n.name}</strong>
+              <span className="muted small">{n.roles.join(' · ')}</span>
+            </span>
+          ))}
+          {data.nodes.length === 0 && <p className="muted">{t('topology.no_nodes')}</p>}
+        </div>
+      </div>
+
+      {creating && (
+        <CreateLink
+          nodes={data.nodes}
+          onCancel={() => setCreating(false)}
+          onDone={() => {
+            setCreating(false);
+            void load();
+          }}
+        />
+      )}
+
+      <div className="card">
+        <h2>{t('topology.links')}</h2>
+        {data.links.length === 0 ? (
+          <p className="muted">{t('topology.no_links')}</p>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t('topology.name')}</th>
+                <th>{t('topology.path')}</th>
+                <th>{t('topology.endpoint')}</th>
+                <th>{t('topology.state')}</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {data.links.map((l) => (
+                <tr key={l.id}>
+                  <td>{l.name}</td>
+                  <td className="mono small">
+                    {l.entry_name} → {l.exit_name}
+                  </td>
+                  <td className="mono small">
+                    {l.endpoint} · {l.username}
+                  </td>
+                  <td>
+                    <span className={`badge ${l.state === 'active' ? 'ok' : 'info'}`}>
+                      {l.state}
+                    </span>
+                  </td>
+                  <td>
+                    <button className="ghost small" onClick={() => void removeLink(l.id)}>
+                      {t('topology.remove')}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <div className="card">
+        <h2>{t('topology.chains')}</h2>
+        {data.chains.length === 0 ? (
+          <p className="muted">{t('topology.no_chains')}</p>
+        ) : (
+          <div className="stack">
+            {data.chains.map((c) => (
+              <ChainRow key={c.id} chain={c} onChanged={load} onError={setError} />
+            ))}
+          </div>
+        )}
+        {data.links.length > 0 && (
+          <CreateChain links={data.links} onDone={load} onError={setError} />
+        )}
+      </div>
+
+      <p className="muted small">{t('topology.hint')}</p>
+    </div>
+  );
+}
+
+function ChainRow({
+  chain,
+  onChanged,
+  onError,
+}: {
+  chain: ChainItem;
+  onChanged: () => Promise<void>;
+  onError: (s: string) => void;
+}) {
+  const update = async (mode: string, onFailure: string) => {
+    try {
+      await api.put(`/api/chains/${chain.id}`, { mode, on_failure: onFailure });
+      await onChanged();
+    } catch (e) {
+      onError(errorText(e));
+    }
+  };
+
+  return (
+    <div className="profile">
+      <div className="row between">
+        <div>
+          <strong>{chain.name}</strong>
+          <div className="muted small">
+            {t('topology.chain_links', { n: chain.links.length })}
+          </div>
+        </div>
+        <span className={`badge ${chain.on_failure === 'fail-open' ? 'warning' : 'ok'}`}>
+          {chain.on_failure}
+        </span>
+      </div>
+      <div className="row gap">
+        <label className="field inline-field">
+          <span className="label">{t('topology.mode')}</span>
+          <select value={chain.mode} onChange={(e) => void update(e.target.value, chain.on_failure)}>
+            <option value="blocked-only">{t('topology.mode.blocked')}</option>
+            <option value="ru-direct">{t('topology.mode.ru')}</option>
+          </select>
+        </label>
+        <label className="field inline-field">
+          <span className="label">{t('topology.on_failure')}</span>
+          <select
+            value={chain.on_failure}
+            onChange={(e) => void update(chain.mode, e.target.value)}
+          >
+            <option value="fail-closed">{t('topology.fail_closed')}</option>
+            <option value="fail-open">{t('topology.fail_open')}</option>
+          </select>
+        </label>
+      </div>
+      {chain.on_failure === 'fail-open' && <p className="warn small">{t('topology.fail_open_warn')}</p>}
+    </div>
+  );
+}
+
+function CreateLink({
+  nodes,
+  onCancel,
+  onDone,
+}: {
+  nodes: NodeItem[];
+  onCancel: () => void;
+  onDone: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [entry, setEntry] = useState<number>(0);
+  const [exit, setExit] = useState<number>(0);
+  const [port, setPort] = useState('443');
+  const [mode, setMode] = useState<'tun' | 'socks'>('tun');
+  const [allowPrivate, setAllowPrivate] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!entry && nodes.length > 0) setEntry(nodes[0]!.id);
+    if (!exit && nodes.length > 1) setExit(nodes[1]!.id);
+  }, [nodes, entry, exit]);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api.post('/api/links', {
+        name,
+        entry_node_id: entry,
+        exit_node_id: exit,
+        port: Number(port) || 443,
+        listen_mode: mode,
+        allow_private: allowPrivate,
+      });
+      onDone();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="card" onSubmit={(e) => void submit(e)}>
+      <h2>{t('topology.add_link')}</h2>
+      <div className="grid two">
+        <label className="field">
+          <span className="label">{t('topology.name')}</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="h-to-b" required />
+        </label>
+        <label className="field">
+          <span className="label">{t('topology.port')}</span>
+          <input value={port} onChange={(e) => setPort(e.target.value)} />
+        </label>
+        <label className="field">
+          <span className="label">{t('topology.entry')}</span>
+          <select value={entry} onChange={(e) => setEntry(Number(e.target.value))}>
+            {nodes.map((n) => (
+              <option key={n.id} value={n.id}>
+                {n.name} ({n.address})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span className="label">{t('topology.exit')}</span>
+          <select value={exit} onChange={(e) => setExit(Number(e.target.value))}>
+            {nodes.map((n) => (
+              <option key={n.id} value={n.id}>
+                {n.name} ({n.address})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span className="label">{t('topology.listen_mode')}</span>
+          <select value={mode} onChange={(e) => setMode(e.target.value as 'tun' | 'socks')}>
+            <option value="tun">{t('topology.listen.tun')}</option>
+            <option value="socks">{t('topology.listen.socks')}</option>
+          </select>
+        </label>
+      </div>
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          checked={allowPrivate}
+          onChange={(e) => setAllowPrivate(e.target.checked)}
+        />
+        <span>{t('topology.allow_private')}</span>
+      </label>
+      {entry === exit && entry !== 0 && <p className="warn small">{t('topology.same_node')}</p>}
+      {error && <p className="error">{error}</p>}
+      <div className="row gap">
+        <button className="primary" type="submit" disabled={busy || !name}>
+          {busy ? t('app.loading') : t('topology.create')}
+        </button>
+        <button type="button" className="ghost" onClick={onCancel}>
+          {t('app.cancel')}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function CreateChain({
+  links,
+  onDone,
+  onError,
+}: {
+  links: LinkItem[];
+  onDone: () => Promise<void>;
+  onError: (s: string) => void;
+}) {
+  const [name, setName] = useState('');
+  const [linkID, setLinkID] = useState<number>(links[0]?.id ?? 0);
+  const [mode, setMode] = useState<'blocked-only' | 'ru-direct'>('blocked-only');
+  const [onFailure, setOnFailure] = useState<'fail-closed' | 'fail-open'>('fail-closed');
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const link = links.find((l) => l.id === linkID);
+    if (!link) return;
+    try {
+      await api.post('/api/chains', {
+        name,
+        entry_node_id: link.entry_node_id,
+        exit_node_id: link.exit_node_id,
+        link_ids: [link.id],
+        mode,
+        on_failure: onFailure,
+      });
+      setName('');
+      await onDone();
+    } catch (err) {
+      onError(errorText(err));
+    }
+  };
+
+  return (
+    <form className="row gap wrap end" onSubmit={(e) => void submit(e)}>
+      <label className="field inline-field">
+        <span className="label">{t('topology.chain_name')}</span>
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="main" required />
+      </label>
+      <label className="field inline-field">
+        <span className="label">{t('topology.link')}</span>
+        <select value={linkID} onChange={(e) => setLinkID(Number(e.target.value))}>
+          {links.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field inline-field">
+        <span className="label">{t('topology.mode')}</span>
+        <select value={mode} onChange={(e) => setMode(e.target.value as 'blocked-only' | 'ru-direct')}>
+          <option value="blocked-only">{t('topology.mode.blocked')}</option>
+          <option value="ru-direct">{t('topology.mode.ru')}</option>
+        </select>
+      </label>
+      <label className="field inline-field">
+        <span className="label">{t('topology.on_failure')}</span>
+        <select
+          value={onFailure}
+          onChange={(e) => setOnFailure(e.target.value as 'fail-closed' | 'fail-open')}
+        >
+          <option value="fail-closed">{t('topology.fail_closed')}</option>
+          <option value="fail-open">{t('topology.fail_open')}</option>
+        </select>
+      </label>
+      <button className="primary" type="submit" disabled={!name}>
+        {t('topology.add_chain')}
+      </button>
+    </form>
+  );
+}

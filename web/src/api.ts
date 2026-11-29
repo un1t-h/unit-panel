@@ -251,3 +251,27 @@ export type RevisionItem = {
   error: string;
   created_at: string;
 };
+
+export type LinkItem = {
+  id: number;
+  name: string;
+  entry_node_id: number;
+  entry_name: string;
+  exit_node_id: number;
+  exit_name: string;
+  port: number;
+  username: string;
+  state: string;
+  endpoint: string;
+  created_at: string;
+};
+
+export type ChainItem = {
+  id: number;
+  name: string;
+  entry_node_id: number;
+  exit_node_id: number;
+  mode: 'ru-direct' | 'blocked-only';
+  on_failure: 'fail-closed' | 'fail-open';
+  links: number[];
+};
