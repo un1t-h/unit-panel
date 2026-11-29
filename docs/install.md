@@ -20,7 +20,9 @@ sudo ./deploy/install.sh
 4. пишет `docker-compose.yml` и запускает контейнер `vpnpanel`
    (непривилегированный пользователь, `read_only`, `cap_drop: ALL`, `no-new-privileges`);
 5. дожидается здоровья и печатает адрес и одноразовый код первичной настройки
-   (он же лежит в `/opt/vpnpanel/data/setup-token`).
+   (он же лежит в `/opt/vpnpanel/data/setup-token`);
+6. добавляет пользователя, запустившего `sudo`, в группу `docker` — чтобы `docker compose`
+   работал без sudo. Нужно перелогиниться (или `newgrp docker`); отключается флагом `--no-group`.
 
 ### Параметры
 
@@ -118,5 +120,6 @@ sudo rm -rf /opt/vpnpanel
 | контейнер перезапускается, в логах `unable to open database file` | владелец каталога `data` должен быть `10001:10001` |
 | панель не отвечает после смены адреса | проверьте новый адрес: `docker logs vpnpanel` |
 | `permission denied: /opt/vpnpanel/docker-compose.yml` | `sudo chmod 644 /opt/vpnpanel/docker-compose.yml` (в актуальном установщике права уже верные) |
+| `permission denied ... /var/run/docker.sock` | пользователь не в группе `docker`: `sudo usermod -aG docker $USER && newgrp docker` (или `sudo docker ...`) |
 | браузер не пускает по HTTPS | самоподписанный сертификат: примите исключение или используйте SSH-туннель |
 | забыт пароль | код восстановления; если их нет — только восстановление из резервной копии каталога `data` |

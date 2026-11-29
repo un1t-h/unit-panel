@@ -153,6 +153,9 @@ VPN при этом не прерывается: сервисы на узлах 
 cd /opt/vpnpanel && docker compose pull && docker compose up -d
 ```
 
+Если docker требует root (нет группы `docker`), добавьте `sudo` перед командой или выполните
+один раз `sudo usermod -aG docker $USER && newgrp docker`.
+
 Миграции применяются автоматически. Обновление агентов — кнопка в карточке узла
 (если SSH-доступ сохранён) или переустановка узла.
 
@@ -160,6 +163,7 @@ cd /opt/vpnpanel && docker compose pull && docker compose up -d
 
 | Симптом | Что проверить |
 |---|---|
+| `permission denied ... docker.sock` | добавьте себя в группу: `sudo usermod -aG docker $USER && newgrp docker`, либо используйте `sudo docker ...` |
 | Панель не открывается | `docker logs vpnpanel`, адрес в `/opt/vpnpanel/docker-compose.yml` |
 | Узел «не на связи» | `docker logs vpnpanel-agent`, доступность `<панель>:8444` с узла |
 | Агент не подключается после переноса | `/opt/vpnpanel/agent/state/panel.json` — адрес новой панели |

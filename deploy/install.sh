@@ -15,6 +15,8 @@ MODE="separate"
 IMAGE="vpnpanel:0.1.0"
 INSTALL_DOCKER=1
 FORCE=0
+ADD_TO_GROUP=1
+GROUP_ADDED=0
 
 usage() {
   cat <<'EOF'
@@ -33,6 +35,7 @@ usage() {
   --mode separate|node где стоит панель (по умолчанию separate)
   --image IMAGE        образ панели (по умолчанию vpnpanel:0.1.0)
   --no-docker-install  не устанавливать Docker, только проверить наличие
+  --no-group           не добавлять пользователя в группу docker
   --force              перезаписать compose-файл без предупреждения
   -h, --help           эта справка
 
@@ -52,6 +55,7 @@ while [[ $# -gt 0 ]]; do
     --mode) MODE="$2"; shift 2 ;;
     --image) IMAGE="$2"; shift 2 ;;
     --no-docker-install) INSTALL_DOCKER=0; shift ;;
+    --no-group) ADD_TO_GROUP=0; shift ;;
     --force) FORCE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "неизвестный параметр: $1" >&2; usage; exit 1 ;;
@@ -129,6 +133,13 @@ resolve_listen() {
 
 [[ $EUID -eq 0 ]] || die "запустите от root: sudo ./install.sh"
 
+# Кто именно запустил установку: этого пользователя добавим в группу docker,
+# чтобы он мог работать с панелью без sudo.
+TARGET_USER="${SUDO_USER:-}"
+if [[ -z "$TARGET_USER" && "${USER:-}" != "root" ]]; then
+  TARGET_USER="${USER:-}"
+fi
+
 if [[ ! -r /etc/os-release ]]; then
   die "не удалось определить ОС (нет /etc/os-release)"
 fi
@@ -172,6 +183,19 @@ fi
 
 # Compose удобнее, но на части серверов его нет (например, docker.io из репозитория
 # дистрибутива). Тогда панель запускается обычным `docker run` с теми же параметрами.
+if [[ $ADD_TO_GROUP -eq 1 && -n "$TARGET_USER" && "$TARGET_USER" != "root" ]]; then
+  if id -nG "$TARGET_USER" 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
+    log "Пользователь $TARGET_USER уже в группе docker"
+  else
+    if usermod -aG docker "$TARGET_USER" 2>/dev/null; then
+      GROUP_ADDED=1
+      log "Пользователь $TARGET_USER добавлен в группу docker"
+    else
+      warn "не удалось добавить $TARGET_USER в группу docker — используйте sudo docker ..."
+    fi
+  fi
+fi
+
 HAVE_COMPOSE=0
 if docker compose version >/dev/null 2>&1; then
   HAVE_COMPOSE=1
@@ -286,6 +310,21 @@ if [[ -f "$TOKEN_FILE" ]]; then
   TOKEN="$(tr -d '\n' < "$TOKEN_FILE")"
 fi
 
+SUDO_PREFIX=""
+if [[ $GROUP_ADDED -eq 1 ]]; then
+  SUDO_PREFIX="sudo "
+fi
+if [[ $HAVE_COMPOSE -eq 1 ]]; then
+  DOCKER_CMD="${SUDO_PREFIX}docker compose"
+  DOCKER_HINT="docker compose доступен"
+else
+  DOCKER_CMD="${SUDO_PREFIX}docker"
+  DOCKER_HINT="compose не установлен, панель управляется через docker run"
+fi
+if [[ $GROUP_ADDED -eq 1 ]]; then
+  DOCKER_HINT="после перелогина sudo не понадобится"
+fi
+
 HOST="${LISTEN%:*}"
 HOST_IS_LOCAL=0
 [[ "$HOST" == "127.0.0.1" || "$HOST" == "localhost" ]] && HOST_IS_LOCAL=1
@@ -333,10 +372,27 @@ else
 fi
 
 cat <<EOF
-  Полезные команды:
+  Полезные команды (${DOCKER_HINT}):
 
-      cd ${DIR} && docker compose logs -f
-      cd ${DIR} && docker compose restart
-      cd ${DIR} && docker compose pull && docker compose up -d
+      cd ${DIR} && ${DOCKER_CMD} logs -f
+      cd ${DIR} && ${DOCKER_CMD} restart
+EOF
+
+if [[ $HAVE_COMPOSE -eq 1 ]]; then
+  cat <<EOF
+      cd ${DIR} && ${DOCKER_CMD} pull && ${DOCKER_CMD} up -d
+EOF
+else
+  cat <<EOF
+      cd ${DIR} && sudo ./run.sh          # перезапуск без compose
+EOF
+fi
+
+if [[ $GROUP_ADDED -eq 1 ]]; then
+  cat <<EOF
+
+  Пользователь ${TARGET_USER} добавлен в группу docker. Чтобы работать без sudo,
+  перелогиньтесь или выполните:  newgrp docker
 
 EOF
+fi
