@@ -673,3 +673,8 @@ a.btn:hover {
   margin-bottom: 0;
   min-width: 160px;
 }
+
+.field.inline-field.grow {
+  flex: 1;
+  min-width: 220px;
+}

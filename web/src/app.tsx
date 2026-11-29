@@ -7,6 +7,7 @@ import Overview from './pages/Overview';
 import Nodes from './pages/Nodes';
 import Clients from './pages/Clients';
 import TopologyPage from './pages/Topology';
+import RoutingPage from './pages/Routing';
 import Settings from './pages/Settings';
 import Layout, { type Page } from './components/Layout';
 
@@ -91,6 +92,7 @@ export default function App() {
       {page === 'nodes' && <Nodes onChanged={() => undefined} />}
       {page === 'clients' && <Clients />}
       {page === 'topology' && <TopologyPage />}
+      {page === 'routing' && <RoutingPage />}
       {page === 'settings' && <Settings me={me} onMeChanged={setMe} />}
     </Layout>
   );

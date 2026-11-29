@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"vpnpanel/images"
 	"vpnpanel/internal/secret"
 	"vpnpanel/internal/store"
 	"vpnpanel/internal/version"
@@ -250,8 +251,8 @@ func (p *Panel) installNode(ctx context.Context, jobID string, node *store.Node,
 	if err := sshWriteRoot(client, "/opt/vpnpanel/agent/vpnpanel", bin, "755", isRoot); err != nil {
 		return fail(err)
 	}
-	dockerfile := "FROM scratch\nCOPY vpnpanel /vpnpanel\nCOPY ca.pem /ca.pem\nENTRYPOINT [\"/vpnpanel\",\"agent\"]\n"
-	if err := sshWriteRoot(client, "/opt/vpnpanel/agent/Dockerfile", []byte(dockerfile), "644", isRoot); err != nil {
+	if err := sshWriteRoot(client, "/opt/vpnpanel/agent/Dockerfile",
+		[]byte(images.AgentDockerfile), "644", isRoot); err != nil {
 		return fail(err)
 	}
 
@@ -344,6 +345,8 @@ func agentRunCommand(imageTag string) string {
 		"-v /opt/vpnpanel/agent:/config:ro",
 		"-v /opt/vpnpanel/agent/state:/state",
 		"-v /opt/vpnpanel:/opt/vpnpanel",
+		"--cap-add NET_ADMIN",
+		"--cap-add NET_BIND_SERVICE",
 		"-v /etc/os-release:/host/os-release:ro",
 		"-v /var/run/docker.sock:/var/run/docker.sock",
 		imageTag,
@@ -376,6 +379,14 @@ func (p *Panel) updateAgent(ctx context.Context, node *store.Node, target sshTar
 		return err
 	}
 	if err := sshWriteRoot(client, "/opt/vpnpanel/agent/vpnpanel", bin, "755", isRoot); err != nil {
+		return err
+	}
+	// Сертификат панели нужен агенту для mTLS.
+	if err := sshWriteRoot(client, "/opt/vpnpanel/agent/ca.pem", p.ca.PEM(), "644", isRoot); err != nil {
+		return err
+	}
+	if err := sshWriteRoot(client, "/opt/vpnpanel/agent/Dockerfile",
+		[]byte(images.AgentDockerfile), "644", isRoot); err != nil {
 		return err
 	}
 	imageTag := "vpnpanel-agent:" + version.Version

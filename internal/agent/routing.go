@@ -1,0 +1,232 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// routingConf — секция маршрутизации в документе ревизии.
+type routingConf struct {
+	Enabled      bool        `json:"enabled"`
+	Mode         string      `json:"mode"`
+	FailMode     string      `json:"fail_mode"`
+	DNSListen    string      `json:"dns_listen"`
+	VPNSubnet    string      `json:"vpn_subnet"`
+	TTContainer  string      `json:"tt_container"`
+	TTIface      string      `json:"tt_iface"`
+	TTTable      int         `json:"tt_table"`
+	Mark         int         `json:"mark"`
+	EndpointAddr string      `json:"endpoint_addr"`
+	TLDs         []string    `json:"tld_direct"`
+	Lists        []listRef   `json:"lists"`
+	Rules        []ruleEntry `json:"rules"`
+}
+
+// listRef — ссылка на список, который агент скачивает у панели.
+type listRef struct {
+	Key    string `json:"key"`
+	SHA    string `json:"sha"`
+	Kind   string `json:"kind"`
+	Target string `json:"target"`
+}
+
+// ruleEntry — ручное правило.
+type ruleEntry struct {
+	Action string `json:"action"`
+	Kind   string `json:"kind"`
+	Value  string `json:"value"`
+}
+
+const (
+	nftTable = "vpnpanel"
+	listsDir = "/opt/vpnpanel/lists"
+)
+
+// applyRouting приводит маршрутизацию узла к желаемому виду.
+func (a *Agent) applyRouting(ctx context.Context, cfg *routingConf) error {
+	if cfg == nil || !cfg.Enabled {
+		a.stopDNS()
+		a.stopHealth()
+		_ = a.nftRun(ctx, "delete table inet "+nftTable+"\n")
+		_, _ = a.exec(ctx, "ip", "rule", "del", "fwmark", "0x1", "lookup", "880")
+		return nil
+	}
+	if cfg.Mark == 0 {
+		cfg.Mark = 1
+	}
+	if cfg.TTTable == 0 {
+		cfg.TTTable = 880
+	}
+	a.cfgRouting = cfg
+
+	if err := os.MkdirAll(listsDir, 0o700); err != nil {
+		return err
+	}
+	directDomains, proxyDomains, directCIDR, proxyCIDR, err := a.loadRoutingLists(ctx, cfg)
+	if err != nil {
+		return err
+	}
+
+	if err := a.nftRun(ctx, renderRouting(cfg)); err != nil {
+		return fmt.Errorf("nftables: %w", err)
+	}
+	// Наборы наполняются порциями: один файл с десятками тысяч элементов
+	// валит nft 1.0.6 (проверено), поэтому sets создаются пустыми.
+	if err := a.populateSet(ctx, "direct4", directCIDR); err != nil {
+		return fmt.Errorf("набор direct4: %w", err)
+	}
+	if err := a.populateSet(ctx, "proxy4", proxyCIDR); err != nil {
+		return fmt.Errorf("набор proxy4: %w", err)
+	}
+	// Помеченные пакеты уходят в таблицу маршрутов клиента TrustTunnel.
+	_, _ = a.exec(ctx, "ip", "rule", "del", "fwmark", fmt.Sprintf("%#x", cfg.Mark), "lookup",
+		fmt.Sprint(cfg.TTTable))
+	if out, err := a.exec(ctx, "ip", "rule", "add", "fwmark", fmt.Sprintf("%#x", cfg.Mark),
+		"lookup", fmt.Sprint(cfg.TTTable)); err != nil {
+		a.log.Warn("не удалось добавить ip rule", "error", err, "output", out)
+	}
+
+	a.setEngine(buildEngine(cfg, directDomains, proxyDomains), cfg)
+	a.startDNS(ctx, cfg)
+	a.startHealth(ctx, cfg)
+	return nil
+}
+
+// renderRouting собирает полный текст правил nftables.
+//
+// Отдельная таблица inet vpnpanel: чужие правила не затрагиваются, при снятии
+// маршрутизации таблица удаляется целиком.
+func renderRouting(cfg *routingConf) string {
+	mark := fmt.Sprintf("%#x", cfg.Mark)
+	var b strings.Builder
+	b.WriteString("table inet " + nftTable + " {\n")
+	b.WriteString("  set direct4 { type ipv4_addr; flags interval; auto-merge; }\n")
+	b.WriteString("  set proxy4 { type ipv4_addr; flags interval; auto-merge; }\n")
+	b.WriteString("  set dyn_direct4 { type ipv4_addr; flags timeout; timeout 1h; }\n")
+	b.WriteString("  set dyn_proxy4 { type ipv4_addr; flags timeout; timeout 1h; }\n\n")
+
+	writeMarkChain := func(name, hook string) {
+		fmt.Fprintf(&b, "  chain %s {\n", name)
+		fmt.Fprintf(&b, "    type filter hook %s priority mangle; policy accept;\n", hook)
+		b.WriteString("    meta mark " + mark + " return\n")
+		if hook == "prerouting" {
+			fmt.Fprintf(&b, "    iifname %q return\n", cfg.TTIface)
+		} else {
+			b.WriteString("    oifname \"lo\" return\n")
+		}
+		b.WriteString("    ip daddr @proxy4 meta mark set " + mark + " return\n")
+		b.WriteString("    ip daddr @dyn_proxy4 meta mark set " + mark + " return\n")
+		b.WriteString("    ip daddr @direct4 return\n")
+		b.WriteString("    ip daddr @dyn_direct4 return\n")
+		if cfg.Mode == "ru-direct" {
+			b.WriteString("    meta mark set " + mark + "\n")
+		}
+		b.WriteString("  }\n\n")
+	}
+	writeMarkChain("vpn_mark", "prerouting")
+	writeMarkChain("vpn_out", "output")
+
+	// Цепочка блокировки пуста; health-check наполняет её при обрыве туннеля.
+	b.WriteString("  chain vpn_block_forward {\n")
+	b.WriteString("    type filter hook forward priority filter; policy accept;\n")
+	b.WriteString("  }\n")
+	b.WriteString("  chain vpn_block_output {\n")
+	b.WriteString("    type filter hook output priority filter; policy accept;\n")
+	b.WriteString("  }\n")
+	b.WriteString("}\n")
+	return b.String()
+}
+
+// setTunnelDown включает или снимает блокировку помеченного трафика (ТЗ §9).
+func (a *Agent) setTunnelDown(ctx context.Context, down bool) error {
+	cfg := a.cfgRouting
+	if cfg == nil {
+		return nil
+	}
+	mark := fmt.Sprintf("%#x", cfg.Mark)
+	for _, chain := range []string{"vpn_block_forward", "vpn_block_output"} {
+		if _, err := a.exec(ctx, "nft", "flush", "chain", "inet", nftTable, chain); err != nil {
+			return err
+		}
+	}
+	if !down || cfg.FailMode != "fail-closed" {
+		return nil
+	}
+	for _, chain := range []string{"vpn_block_forward", "vpn_block_output"} {
+		if out, err := a.exec(ctx, "nft", "add", "rule", "inet", nftTable, chain,
+			"meta", "mark", mark, "reject"); err != nil {
+			return fmt.Errorf("%s: %w (%s)", chain, err, out)
+		}
+	}
+	return nil
+}
+
+// nftRun применяет текстовый набор правил целиком.
+//
+// Правила пишутся во временный файл: `nft -f -` в контейнере агента падает
+// (проверено на nftables 1.0.6), а файл заодно остаётся для аудита.
+func (a *Agent) nftRun(ctx context.Context, ruleset string) error {
+	f, err := os.CreateTemp("/opt/vpnpanel", "nft-*.rules")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	if _, err := f.WriteString(ruleset); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "nft", "-f", name)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// populateSet наполняет набор порциями по 1000 элементов.
+func (a *Agent) populateSet(ctx context.Context, set string, values []string) error {
+	const chunk = 1000
+	for i := 0; i < len(values); i += chunk {
+		end := i + chunk
+		if end > len(values) {
+			end = len(values)
+		}
+		if _, err := a.exec(ctx, "nft", "add", "element", "inet", nftTable, set,
+			"{ "+strings.Join(values[i:end], ", ")+" }"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// nftAddElements добавляет адреса в динамический набор.
+func (a *Agent) nftAddElements(ctx context.Context, set string, addrs []string) error {
+	if len(addrs) == 0 {
+		return nil
+	}
+	if _, err := a.exec(ctx, "nft", "add", "element", "inet", nftTable, set,
+		"{ "+strings.Join(addrs, ", ")+" }"); err != nil {
+		return err
+	}
+	return nil
+}
+
+// exec запускает команду и возвращает объединённый вывод.
+func (a *Agent) exec(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+// listPath возвращает путь к локальной копии списка.
+func listPath(key, sha string) string {
+	return filepath.Join(listsDir, key+"-"+sha+".txt")
+}

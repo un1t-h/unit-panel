@@ -275,3 +275,38 @@ export type ChainItem = {
   on_failure: 'fail-closed' | 'fail-open';
   links: number[];
 };
+
+export type RoutingList = {
+  key: string;
+  name: string;
+  url: string;
+  kind: string;
+  target: string;
+  enabled: boolean;
+  license: string;
+  entries: number;
+  error: string;
+  sha256: string;
+  updated_at: string;
+};
+
+export type RuleItem = {
+  id: number;
+  action: string;
+  kind: string;
+  value: string;
+  note: string;
+};
+
+export type RoutingState = {
+  chains: { id: number; name: string; mode: string; on_failure: string }[];
+  lists: RoutingList[];
+  rules: RuleItem[];
+};
+
+export type PlanResult = {
+  query: string;
+  kind: string;
+  action: string;
+  reason: string;
+};

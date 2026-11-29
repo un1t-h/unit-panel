@@ -213,6 +213,7 @@ func (p *Panel) startAgentServer(ctx context.Context) error {
 	mux.HandleFunc("POST /api/agent/register", p.handleAgentRegister)
 	mux.HandleFunc("POST /api/agent/renew", p.handleAgentRenew)
 	mux.HandleFunc("GET /api/agent/connect", p.handleAgentConnect)
+	mux.HandleFunc("GET /api/agent/lists/{key}", p.handleAgentList)
 
 	srv := &http.Server{
 		Handler:           mux,

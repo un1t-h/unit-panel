@@ -42,6 +42,7 @@ type ServiceSpec struct {
 type ApplyRequest struct {
 	Revision int64         `json:"revision"`
 	Services []ServiceSpec `json:"services"`
+	Routing  *routingConf  `json:"routing,omitempty"`
 }
 
 // ServiceState — результат применения по сервису.
@@ -91,6 +92,16 @@ func (a *Agent) applyRevision(ctx context.Context, req ApplyRequest) applyResult
 			}
 			a.log.Info("удалён лишний контейнер", "container", name)
 		}
+	}
+
+	// Маршрутизация применяется после сервисов: правила ссылаются на их интерфейсы.
+	if err := a.applyRouting(ctx, req.Routing); err != nil {
+		a.log.Warn("маршрутизация не применена", "error", err)
+		res.Services = append(res.Services, ServiceState{
+			Name: "routing", State: "failed", Error: err.Error(),
+		})
+	} else if req.Routing != nil && req.Routing.Enabled {
+		res.Services = append(res.Services, ServiceState{Name: "routing", State: "running"})
 	}
 
 	_ = a.saveApplied(req)

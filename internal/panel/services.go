@@ -196,8 +196,9 @@ func (p *Panel) buildRevisionDoc(ctx context.Context, node *store.Node) ([]byte,
 		return nil, err
 	}
 	doc := struct {
-		Revision int64        `json:"revision"`
-		Services []serviceDoc `json:"services"`
+		Revision int64           `json:"revision"`
+		Services []serviceDoc    `json:"services"`
+		Routing  *routingDocJSON `json:"routing,omitempty"`
 	}{}
 
 	for i := range services {
@@ -252,6 +253,10 @@ func (p *Panel) buildRevisionDoc(ctx context.Context, node *store.Node) ([]byte,
 			continue
 		}
 		doc.Services = append(doc.Services, spec)
+	}
+
+	if rd, rerr := p.buildRoutingDoc(ctx, node); rerr == nil && rd != nil && rd.Enabled {
+		doc.Routing = rd
 	}
 
 	number, err := p.st.NextRevisionNumber(ctx, node.ID)

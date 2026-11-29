@@ -271,6 +271,36 @@ var migrations = []migration{
 			)`,
 		},
 	},
+	{
+		version: 5,
+		name:    "routing rules and list sources",
+		stmts: []string{
+			`CREATE TABLE rule (
+				id         INTEGER PRIMARY KEY AUTOINCREMENT,
+				chain_id   INTEGER REFERENCES chain(id) ON DELETE CASCADE,
+				action     TEXT    NOT NULL,
+				kind       TEXT    NOT NULL,
+				value      TEXT    NOT NULL,
+				note       TEXT    NOT NULL DEFAULT '',
+				created_at INTEGER NOT NULL,
+				UNIQUE(chain_id, action, kind, value)
+			)`,
+			`CREATE TABLE list_source (
+				key        TEXT    PRIMARY KEY,
+				name       TEXT    NOT NULL,
+				url        TEXT    NOT NULL,
+				kind       TEXT    NOT NULL,
+				target     TEXT    NOT NULL,
+				enabled    INTEGER NOT NULL DEFAULT 1,
+				license    TEXT    NOT NULL DEFAULT '',
+				updated_at INTEGER NOT NULL DEFAULT 0,
+				entries    INTEGER NOT NULL DEFAULT 0,
+				sha256     TEXT    NOT NULL DEFAULT '',
+				error      TEXT    NOT NULL DEFAULT '',
+				content    BLOB
+			)`,
+		},
+	},
 }
 
 // SchemaVersion возвращает версию, которую ожидает бинарник.

@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/miekg/dns"
 
 	"vpnpanel/internal/protocol"
+	"vpnpanel/internal/routing"
 	"vpnpanel/internal/version"
 )
 
@@ -60,6 +62,17 @@ type Agent struct {
 	mu     sync.Mutex
 	conn   *websocket.Conn
 	nodeID int64
+
+	// Маршрутизация и DNS (этап 5).
+	cfgRouting  *routingConf
+	dnsEngine   *routing.Engine
+	dnsEngineMu sync.RWMutex
+	dnsMu       sync.Mutex
+	dnsServers  []*dns.Server
+	upstreams   []string
+
+	healthMu     sync.Mutex
+	healthCancel context.CancelFunc
 }
 
 // New создаёт агента.
@@ -67,7 +80,7 @@ func New(cfg Config, log *slog.Logger) *Agent {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Agent{cfg: cfg, log: log}
+	return &Agent{cfg: cfg, log: log, upstreams: normalizeUpstreams(nil)}
 }
 
 // Run поднимает агента и блокируется до отмены контекста.
@@ -196,6 +209,19 @@ func (a *Agent) respond(ctx context.Context, ws *websocket.Conn, id string, res 
 	if err := writeMsg(ctx, ws, protocol.TypeResult, id, res); err != nil {
 		a.log.Warn("не удалось отправить ответ", "error", err)
 	}
+}
+
+// sendEvent передаёт событие панели (если соединение есть).
+func (a *Agent) sendEvent(ctx context.Context, typ, severity, message, details string) {
+	a.mu.Lock()
+	ws := a.conn
+	a.mu.Unlock()
+	if ws == nil {
+		return
+	}
+	_ = writeMsg(ctx, ws, protocol.TypeEvent, "", protocol.Event{
+		At: time.Now().Unix(), Type: typ, Severity: severity, Message: message, Details: details,
+	})
 }
 
 // execute — белый список операций (ТЗ §4.3).

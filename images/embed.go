@@ -13,6 +13,11 @@ var AWGDockerfile string
 //go:embed awg/entrypoint.sh
 var AWGEntrypoint string
 
+// AgentDockerfile — образ агента (debian + nftables + iproute2).
+//
+//go:embed agent/Dockerfile
+var AgentDockerfile string
+
 // TTServerDockerfile — образ endpoint TrustTunnel.
 //
 //go:embed tt/Dockerfile.server
