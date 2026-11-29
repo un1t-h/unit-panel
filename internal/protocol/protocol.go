@@ -46,6 +46,9 @@ type Resources struct {
 	DiskUsed   int64   `json:"disk_used"`
 	Load1      float64 `json:"load1"`
 	Uptime     int64   `json:"uptime"`
+	// Суммарные счётчики сети по всем интерфейсам, кроме loopback.
+	RxBytes int64 `json:"rx_bytes"`
+	TxBytes int64 `json:"tx_bytes"`
 }
 
 // Hello — первое сообщение агента после подключения.

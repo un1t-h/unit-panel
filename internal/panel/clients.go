@@ -300,13 +300,16 @@ func (p *Panel) collectAWGStats(ctx context.Context) {
 			if !ok {
 				continue
 			}
+			// Последний срез — для статуса «подключён», трафик — дельтами.
 			_ = p.st.AddClientStat(ctx, store.ClientStat{
 				ProfileID:   id,
 				RxBytes:     peer.RxBytes,
 				TxBytes:     peer.TxBytes,
 				HandshakeAt: peer.LastHandshake,
 			})
+			p.recordDelta(ctx, store.ScopeClient, id, peer.RxBytes, peer.TxBytes)
 		}
+		_ = p.st.PurgeNodeMetrics(ctx, time.Now().Add(-7*24*time.Hour).Unix())
 	}
 }
 

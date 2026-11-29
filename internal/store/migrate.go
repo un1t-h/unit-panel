@@ -301,6 +301,30 @@ var migrations = []migration{
 			)`,
 		},
 	},
+	{
+		version: 6,
+		name:    "traffic history",
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS traffic_point (
+				step     TEXT    NOT NULL,
+				scope    TEXT    NOT NULL,
+				ref_id   INTEGER NOT NULL,
+				bucket   INTEGER NOT NULL,
+				rx_bytes INTEGER NOT NULL DEFAULT 0,
+				tx_bytes INTEGER NOT NULL DEFAULT 0,
+				PRIMARY KEY(step, scope, ref_id, bucket)
+			)`,
+			`CREATE INDEX IF NOT EXISTS traffic_point_lookup ON traffic_point(step, bucket)`,
+			`CREATE TABLE IF NOT EXISTS traffic_counter (
+				scope      TEXT    NOT NULL,
+				ref_id     INTEGER NOT NULL,
+				rx_bytes   INTEGER NOT NULL DEFAULT 0,
+				tx_bytes   INTEGER NOT NULL DEFAULT 0,
+				updated_at INTEGER NOT NULL,
+				PRIMARY KEY(scope, ref_id)
+			)`,
+		},
+	},
 }
 
 // SchemaVersion возвращает версию, которую ожидает бинарник.

@@ -402,6 +402,7 @@ func (p *Panel) handleAgentMessage(r *http.Request, c *agentConn, env protocol.E
 		}
 		_ = p.st.TouchNode(ctx, c.nodeID)
 		_ = p.st.AddNodeMetric(ctx, c.nodeID, storeMetric(hb.Resources))
+		p.recordNodeTraffic(ctx, c.nodeID, hb.Resources)
 	case protocol.TypeResult:
 		var res protocol.Result
 		if err := json.Unmarshal(env.Payload, &res); err != nil {

@@ -83,6 +83,9 @@ func (p *Panel) handler() http.Handler {
 	mux.Handle("GET /api/routing/plan", p.requireSession(http.HandlerFunc(p.handleRoutingPlan)))
 	mux.Handle("POST /api/rules", p.requireSession(http.HandlerFunc(p.handleRuleCreate)))
 	mux.Handle("DELETE /api/rules/{id}", p.requireSession(http.HandlerFunc(p.handleRuleDelete)))
+	mux.Handle("GET /api/stats/series", p.requireSession(http.HandlerFunc(p.handleStatsSeries)))
+	mux.Handle("GET /api/stats/top", p.requireSession(http.HandlerFunc(p.handleStatsTop)))
+	mux.Handle("GET /api/stats/status", p.requireSession(http.HandlerFunc(p.handleStatsStatus)))
 	mux.Handle("POST /api/lists/refresh", p.requireSession(http.HandlerFunc(p.handleListsRefresh)))
 
 	// Страница передачи конфигурации: без авторизации, доступ по одноразовому токену.

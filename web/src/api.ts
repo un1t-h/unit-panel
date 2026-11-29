@@ -310,3 +310,29 @@ export type PlanResult = {
   action: string;
   reason: string;
 };
+
+export type StatsTopItem = {
+  ref_id: number;
+  name: string;
+  rx_bytes: number;
+  tx_bytes: number;
+};
+
+export type StatsTop = {
+  step: string;
+  top: StatsTopItem[];
+  total_rx: number;
+  total_tx: number;
+};
+
+export type StatusItem = {
+  client_id: number;
+  client: string;
+  profile_id: number;
+  address: string;
+  node_id: number;
+  online: boolean;
+  last_handshake?: string;
+  rx_bytes_24h: number;
+  tx_bytes_24h: number;
+};

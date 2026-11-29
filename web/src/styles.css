@@ -678,3 +678,36 @@ a.btn:hover {
   flex: 1;
   min-width: 220px;
 }
+
+/* --- статистика --- */
+.cards-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 16px;
+}
+.card.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.card.stat strong {
+  font-size: 24px;
+  font-weight: 600;
+}
+.chart {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.bar {
+  height: 6px;
+  background: var(--bg-muted);
+  border-radius: 3px;
+  overflow: hidden;
+  margin-bottom: 2px;
+}
+.bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}

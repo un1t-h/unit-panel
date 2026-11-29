@@ -54,6 +54,8 @@ type Panel struct {
 	listener net.Listener
 	tlsConf  *tls.Config
 
+	counters *counterCache
+
 	agentListen   string
 	agentCert     *tls.Certificate
 	agentCertSANs string
@@ -105,6 +107,7 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (*Panel, erro
 		started:     time.Now(),
 		nowFn:       time.Now,
 		limiter:     newLimiter(),
+		counters:    newCounterCache(),
 		agentListen: cfg.AgentListen,
 		jobs:        newJobRunner(log),
 	}
@@ -173,7 +176,7 @@ func (p *Panel) Serve(ctx context.Context) error {
 	go func() { serveErr <- p.serveOn(ln, tlsConf) }()
 
 	go p.janitor(ctx)
-	go p.statsLoop(ctx)
+	go p.statsLoop2(ctx)
 	go p.listsLoop(ctx)
 
 	for {
@@ -405,21 +408,6 @@ func (p *Panel) janitor(ctx context.Context) {
 				p.log.Warn("очистка попыток входа", "error", err)
 			}
 			p.limiter.purge(time.Now().Add(-24 * time.Hour))
-		}
-	}
-}
-
-// statsLoop периодически снимает трафик клиентов с узлов.
-func (p *Panel) statsLoop(ctx context.Context) {
-	ticker := time.NewTicker(60 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			p.collectAWGStats(ctx)
-			_ = p.st.PurgeNodeMetrics(ctx, time.Now().Add(-7*24*time.Hour).Unix())
 		}
 	}
 }

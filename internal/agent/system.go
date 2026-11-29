@@ -64,6 +64,7 @@ func (a *Agent) resources() protocol.Resources {
 	res.DiskTotal, res.DiskUsed = diskUsage("/")
 	res.Load1 = loadAverage()
 	res.Uptime = uptimeSeconds()
+	res.RxBytes, res.TxBytes = netCounters()
 	return res
 }
 
@@ -163,6 +164,38 @@ func loadAverage() float64 {
 		return 0
 	}
 	return v
+}
+
+// netCounters суммирует принятые и отправленные байты по всем интерфейсам.
+func netCounters() (rx, tx int64) {
+	raw, err := os.ReadFile("/proc/net/dev")
+	if err != nil {
+		return 0, 0
+	}
+	lines := strings.Split(string(raw), "\n")
+	for _, line := range lines {
+		i := strings.IndexByte(line, ':')
+		if i < 0 {
+			continue
+		}
+		name := strings.TrimSpace(line[:i])
+		if name == "lo" {
+			continue
+		}
+		fields := strings.Fields(line[i+1:])
+		if len(fields) < 9 {
+			continue
+		}
+		r, err1 := strconv.ParseInt(fields[0], 10, 64)
+		t, err2 := strconv.ParseInt(fields[8], 10, 64)
+		if err1 == nil {
+			rx += r
+		}
+		if err2 == nil {
+			tx += t
+		}
+	}
+	return rx, tx
 }
 
 func uptimeSeconds() int64 {
