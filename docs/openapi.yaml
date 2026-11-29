@@ -1,0 +1,391 @@
+openapi: 3.1.0
+info:
+  title: VPN Panel API
+  version: 0.1.0
+  description: |
+    Административный API панели. Авторизация — cookie сессии `vp_session`,
+    изменяющие запросы требуют заголовок `X-CSRF-Token` (значение `csrf` из `/api/me`).
+    Служебный канал агентов (порт 8444) описан в разделе `agent`.
+servers:
+  - url: https://panel.example:8443
+security:
+  - session: []
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: vp_session
+  parameters:
+    CSRFToken:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema: { type: string }
+  schemas:
+    Error:
+      type: object
+      properties:
+        code: { type: string }
+        message: { type: string }
+    Node:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        address: { type: string }
+        roles:
+          type: array
+          items: { type: string, enum: [entry, exit, relay] }
+        status:
+          type: string
+          enum: [pending, installing, online, offline, error]
+        agent_version: { type: string }
+        os: { type: string }
+        arch: { type: string }
+        online: { type: boolean }
+        resources: { type: object }
+    ProbeRequest:
+      type: object
+      required: [address, ssh_user]
+      properties:
+        address: { type: string }
+        ssh_port: { type: integer, default: 22 }
+        ssh_user: { type: string }
+        ssh_auth: { type: string, enum: [password, key] }
+        ssh_password: { type: string }
+        ssh_key: { type: string }
+        host_fingerprint: { type: string }
+    Client:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        enabled: { type: boolean }
+        profiles:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              node_name: { type: string }
+              address: { type: string }
+              endpoint: { type: string }
+              obfuscation: { type: string }
+              revoked: { type: boolean }
+              rx_bytes: { type: integer }
+              tx_bytes: { type: integer }
+    Link:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        entry_node_id: { type: integer }
+        exit_node_id: { type: integer }
+        port: { type: integer }
+        state: { type: string }
+        endpoint: { type: string }
+    Rule:
+      type: object
+      properties:
+        id: { type: integer }
+        action: { type: string, enum: [direct, proxy] }
+        kind: { type: string, enum: [domain, cidr] }
+        value: { type: string }
+        note: { type: string }
+paths:
+  /api/health:
+    get:
+      security: []
+      summary: Состояние процесса
+      responses:
+        '200': { description: OK }
+  /api/setup/status:
+    get:
+      security: []
+      summary: Нужна ли первичная настройка
+      responses:
+        '200': { description: OK }
+  /api/login:
+    post:
+      security: []
+      summary: Вход
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username: { type: string }
+                password: { type: string }
+                code: { type: string }
+                recovery_code: { type: string }
+      responses:
+        '200': { description: Сессия установлена }
+        '401': { description: Неверные данные }
+        '429': { description: Слишком много попыток }
+  /api/me:
+    get:
+      summary: Профиль администратора и CSRF
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  username: { type: string }
+                  csrf: { type: string }
+                  recovery_codes_left: { type: integer }
+                  session_expires_at: { type: string, format: date-time }
+  /api/nodes:
+    get:
+      summary: Список узлов
+      responses:
+        '200': { description: OK }
+    post:
+      summary: Создать узел и запустить установку
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ProbeRequest'
+                - type: object
+                  required: [name, roles, host_fingerprint]
+                  properties:
+                    name: { type: string }
+                    roles:
+                      type: array
+                      items: { type: string }
+                    keep_ssh_secret: { type: boolean }
+      responses:
+        '202': { description: Задача установки создана }
+  /api/nodes/probe:
+    post:
+      summary: Предпроверки узла без изменений
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProbeRequest' }
+      responses:
+        '200': { description: Отпечаток хоста и отчёт }
+  /api/nodes/{id}/apply:
+    post:
+      summary: Применить ревизию узла
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+        - $ref: '#/components/parameters/CSRFToken'
+      responses:
+        '200': { description: Применено }
+  /api/clients:
+    get:
+      summary: Клиенты с профилями
+      responses:
+        '200': { description: OK }
+    post:
+      summary: Создать клиента и профиль на узле
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, node_id]
+              properties:
+                name: { type: string }
+                notes: { type: string }
+                node_id: { type: integer }
+                obfuscation: { type: string, enum: [compat, awg3] }
+      responses:
+        '201': { description: Создан }
+  /api/profiles/{id}/config:
+    get:
+      summary: Конфигурация клиента (.conf)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: OK }
+  /api/profiles/{id}/share:
+    post:
+      summary: Одноразовая ссылка на конфигурацию
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ttl_minutes: { type: integer, default: 60 }
+                max_uses: { type: integer, default: 1 }
+      responses:
+        '201': { description: Ссылка создана }
+  /api/topology:
+    get:
+      summary: Узлы, звенья, цепочки
+      responses:
+        '200': { description: OK }
+  /api/links:
+    post:
+      summary: Создать звено TrustTunnel
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, entry_node_id, exit_node_id]
+              properties:
+                name: { type: string }
+                entry_node_id: { type: integer }
+                exit_node_id: { type: integer }
+                port: { type: integer, default: 443 }
+                listen_mode: { type: string, enum: [tun, socks] }
+                allow_private: { type: boolean }
+      responses:
+        '201': { description: Создано }
+  /api/routing:
+    get:
+      summary: Режимы, списки и правила
+      responses:
+        '200': { description: OK }
+  /api/routing/plan:
+    get:
+      summary: Пробник маршрута
+      parameters:
+        - name: query
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Решение
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  query: { type: string }
+                  kind: { type: string, enum: [domain, ip] }
+                  action: { type: string, enum: [direct, proxy] }
+                  reason: { type: string }
+  /api/rules:
+    post:
+      summary: Добавить ручное правило
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, kind, value]
+              properties:
+                action: { type: string, enum: [direct, proxy] }
+                kind: { type: string, enum: [domain, cidr] }
+                value: { type: string }
+                note: { type: string }
+      responses:
+        '201': { description: Создано }
+  /api/stats/top:
+    get:
+      summary: Топ по трафику
+      parameters:
+        - { name: from, in: query, schema: { type: integer } }
+        - { name: to, in: query, schema: { type: integer } }
+        - { name: scope, in: query, schema: { type: string, enum: [client, node] } }
+        - { name: limit, in: query, schema: { type: integer, default: 10 } }
+      responses:
+        '200': { description: OK }
+  /api/backups:
+    get:
+      summary: Список копий и расписание
+      responses:
+        '200': { description: OK }
+    post:
+      summary: Создать резервную копию
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, minLength: 8 }
+      responses:
+        '201': { description: Копия создана и проверена }
+  /api/backups/import:
+    post:
+      summary: Импорт копии (панель перезапустится)
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+                password: { type: string }
+      responses:
+        '202': { description: Копия распакована, панель перезапускается }
+  /api/transfer:
+    post:
+      summary: Передать агентам новые адреса панели
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [urls]
+              properties:
+                urls:
+                  type: array
+                  items: { type: string }
+      responses:
+        '200': { description: 'Сколько агентов обновлено' }
+  /s/{token}:
+    get:
+      security: []
+      summary: Страница передачи конфигурации
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: HTML }
+        '404': { description: Ссылка недействительна }
+  /api/agent/connect:
+    get:
+      summary: WebSocket агента (mTLS)
+      responses:
+        '101': { description: Переключение протоколов }

@@ -76,6 +76,19 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	case req.Code != "":
 		secondOK = auth.VerifyTOTP(string(totpSecret), req.Code, p.now(), 1)
+		if secondOK {
+			// Защита от повторного использования кода в пределах окна.
+			step := p.now().Unix() / 30
+			if last, ok, _ := p.st.Setting(r.Context(), "auth.totp_last_step"); ok {
+				if prev, err := strconv.ParseInt(last, 10, 64); err == nil && step <= prev {
+					p.log.Warn("попытка повторного использования кода TOTP", "ip", ip)
+					secondOK = false
+				}
+			}
+			if secondOK {
+				_ = p.st.SetSetting(r.Context(), "auth.totp_last_step", strconv.FormatInt(step, 10))
+			}
+		}
 	}
 	if !secondOK {
 		p.failLogin(r, ip, "неверный второй фактор")
