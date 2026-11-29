@@ -31,27 +31,29 @@ const (
 
 // Config — статическая конфигурация процесса.
 type Config struct {
-	DataDir    string
-	Listen     string
-	TLS        TLSMode
-	TLSCert    string
-	TLSKey     string
-	Mode       Mode
-	TrustProxy bool
-	LogLevel   string
+	DataDir     string
+	Listen      string
+	AgentListen string
+	TLS         TLSMode
+	TLSCert     string
+	TLSKey      string
+	Mode        Mode
+	TrustProxy  bool
+	LogLevel    string
 }
 
 // FromEnv собирает конфигурацию из переменных окружения с безопасными значениями по умолчанию.
 func FromEnv() (Config, error) {
 	c := Config{
-		DataDir:    env("VPNPANEL_DATA_DIR", "/data"),
-		Listen:     env("VPNPANEL_LISTEN", "127.0.0.1:8443"),
-		TLS:        TLSMode(strings.ToLower(env("VPNPANEL_TLS", string(TLSOff)))),
-		TLSCert:    env("VPNPANEL_TLS_CERT", ""),
-		TLSKey:     env("VPNPANEL_TLS_KEY", ""),
-		Mode:       Mode(strings.ToLower(env("VPNPANEL_MODE", string(ModeSeparate)))),
-		TrustProxy: env("VPNPANEL_TRUST_PROXY", "false") == "true",
-		LogLevel:   strings.ToLower(env("VPNPANEL_LOG_LEVEL", "info")),
+		DataDir:     env("VPNPANEL_DATA_DIR", "/data"),
+		Listen:      env("VPNPANEL_LISTEN", "127.0.0.1:8443"),
+		AgentListen: env("VPNPANEL_AGENT_LISTEN", "0.0.0.0:8444"),
+		TLS:         TLSMode(strings.ToLower(env("VPNPANEL_TLS", string(TLSOff)))),
+		TLSCert:     env("VPNPANEL_TLS_CERT", ""),
+		TLSKey:      env("VPNPANEL_TLS_KEY", ""),
+		Mode:        Mode(strings.ToLower(env("VPNPANEL_MODE", string(ModeSeparate)))),
+		TrustProxy:  env("VPNPANEL_TRUST_PROXY", "false") == "true",
+		LogLevel:    strings.ToLower(env("VPNPANEL_LOG_LEVEL", "info")),
 	}
 	if err := c.Validate(); err != nil {
 		return Config{}, err
@@ -66,6 +68,9 @@ func FromEnv() (Config, error) {
 func (c Config) Validate() error {
 	if _, _, err := net.SplitHostPort(c.Listen); err != nil {
 		return fmt.Errorf("некорректный адрес прослушивания %q: %w", c.Listen, err)
+	}
+	if _, _, err := net.SplitHostPort(c.AgentListen); err != nil {
+		return fmt.Errorf("некорректный адрес слушателя агентов %q: %w", c.AgentListen, err)
 	}
 	switch c.TLS {
 	case TLSOff, TLSAuto:

@@ -92,6 +92,71 @@ var migrations = []migration{
 			)`,
 		},
 	},
+	{
+		version: 2,
+		name:    "nodes, tokens, installs, metrics",
+		stmts: []string{
+			`CREATE TABLE node (
+				id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+				name                 TEXT    NOT NULL UNIQUE,
+				address              TEXT    NOT NULL,
+				ssh_port             INTEGER NOT NULL DEFAULT 22,
+				ssh_user             TEXT    NOT NULL DEFAULT 'root',
+				ssh_auth             TEXT    NOT NULL DEFAULT 'key',
+				ssh_secret           BLOB,
+				ssh_host_fingerprint TEXT    NOT NULL,
+				roles                TEXT    NOT NULL DEFAULT '[]',
+				status               TEXT    NOT NULL DEFAULT 'pending',
+				status_message       TEXT    NOT NULL DEFAULT '',
+				agent_version        TEXT    NOT NULL DEFAULT '',
+				protocol_version     INTEGER NOT NULL DEFAULT 0,
+				os_name              TEXT    NOT NULL DEFAULT '',
+				arch                 TEXT    NOT NULL DEFAULT '',
+				kernel               TEXT    NOT NULL DEFAULT '',
+				docker_version       TEXT    NOT NULL DEFAULT '',
+				resources            TEXT    NOT NULL DEFAULT '{}',
+				cert_serial          TEXT    NOT NULL DEFAULT '',
+				cert_not_after       INTEGER NOT NULL DEFAULT 0,
+				last_seen_at         INTEGER NOT NULL DEFAULT 0,
+				created_at           INTEGER NOT NULL,
+				updated_at           INTEGER NOT NULL
+			)`,
+			`CREATE TABLE node_token (
+				token_hash TEXT    PRIMARY KEY,
+				node_id    INTEGER NOT NULL REFERENCES node(id) ON DELETE CASCADE,
+				created_at INTEGER NOT NULL,
+				expires_at INTEGER NOT NULL,
+				used_at    INTEGER
+			)`,
+			`CREATE TABLE node_install (
+				id          INTEGER PRIMARY KEY AUTOINCREMENT,
+				node_id     INTEGER NOT NULL REFERENCES node(id) ON DELETE CASCADE,
+				started_at  INTEGER NOT NULL,
+				finished_at INTEGER,
+				status      TEXT    NOT NULL DEFAULT 'running',
+				log         TEXT    NOT NULL DEFAULT ''
+			)`,
+			`CREATE INDEX node_install_node ON node_install(node_id, id DESC)`,
+			`CREATE TABLE node_metric (
+				id         INTEGER PRIMARY KEY AUTOINCREMENT,
+				node_id    INTEGER NOT NULL REFERENCES node(id) ON DELETE CASCADE,
+				at         INTEGER NOT NULL,
+				cpu_percent REAL   NOT NULL DEFAULT 0,
+				mem_used   INTEGER NOT NULL DEFAULT 0,
+				mem_total  INTEGER NOT NULL DEFAULT 0,
+				disk_used  INTEGER NOT NULL DEFAULT 0,
+				disk_total INTEGER NOT NULL DEFAULT 0,
+				load1      REAL    NOT NULL DEFAULT 0,
+				uptime     INTEGER NOT NULL DEFAULT 0
+			)`,
+			`CREATE INDEX node_metric_node_at ON node_metric(node_id, at)`,
+			`CREATE TABLE revoked_cert (
+				serial     TEXT PRIMARY KEY,
+				revoked_at INTEGER NOT NULL,
+				reason     TEXT    NOT NULL DEFAULT ''
+			)`,
+		},
+	},
 }
 
 // SchemaVersion возвращает версию, которую ожидает бинарник.

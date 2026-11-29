@@ -41,7 +41,7 @@ func run() error {
 		return nil
 	case "panel":
 	case "agent":
-		return fmt.Errorf("режим агента появится на этапе 2")
+		return runAgent(args)
 	default:
 		return fmt.Errorf("неизвестный режим %q (допустимо: panel, agent, version)", mode)
 	}

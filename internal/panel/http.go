@@ -46,6 +46,15 @@ func (p *Panel) handler() http.Handler {
 	mux.Handle("GET /api/access", p.requireSession(http.HandlerFunc(p.handleAccessGet)))
 	mux.Handle("PUT /api/access", p.requireSession(http.HandlerFunc(p.handleAccessPut)))
 
+	mux.Handle("GET /api/nodes", p.requireSession(http.HandlerFunc(p.handleNodesList)))
+	mux.Handle("POST /api/nodes/probe", p.requireSession(http.HandlerFunc(p.handleNodeProbe)))
+	mux.Handle("POST /api/nodes", p.requireSession(http.HandlerFunc(p.handleNodeCreate)))
+	mux.Handle("GET /api/nodes/{id}", p.requireSession(http.HandlerFunc(p.handleNodeGet)))
+	mux.Handle("DELETE /api/nodes/{id}", p.requireSession(http.HandlerFunc(p.handleNodeDelete)))
+	mux.Handle("GET /api/nodes/{id}/status", p.requireSession(http.HandlerFunc(p.handleNodeStatus)))
+	mux.Handle("GET /api/nodes/{id}/logs", p.requireSession(http.HandlerFunc(p.handleNodeLogs)))
+	mux.Handle("GET /api/jobs/{id}", p.requireSession(http.HandlerFunc(p.handleJob)))
+
 	mux.Handle("/", p.uiHandler())
 
 	return p.recoverer(p.accessLog(p.securityHeaders(mux)))

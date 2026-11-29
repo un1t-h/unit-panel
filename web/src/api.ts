@@ -127,3 +127,76 @@ export type EventItem = {
   message: string;
   details: string;
 };
+
+export type NodeResources = {
+  cpu_count?: number;
+  cpu_percent?: number;
+  mem_total?: number;
+  mem_used?: number;
+  disk_total?: number;
+  disk_used?: number;
+  load1?: number;
+  uptime?: number;
+};
+
+export type NodeItem = {
+  id: number;
+  name: string;
+  address: string;
+  ssh_port: number;
+  ssh_user: string;
+  ssh_auth: string;
+  has_ssh_secret: boolean;
+  host_fingerprint: string;
+  roles: string[];
+  status: string;
+  status_message: string;
+  agent_version: string;
+  protocol_version: number;
+  os: string;
+  arch: string;
+  kernel: string;
+  docker_version: string;
+  resources: NodeResources;
+  online: boolean;
+  last_seen_at?: string;
+  created_at: string;
+  cert_not_after?: string;
+};
+
+export type ProbeReport = {
+  fingerprint: string;
+  key_type?: string;
+  confirmed: boolean;
+  report?: {
+    os: string;
+    os_version: string;
+    arch: string;
+    root: boolean;
+    sudo_nopass: boolean;
+    docker: boolean;
+    docker_version: string;
+    disk_free_mb: number;
+    mem_mb: number;
+    ip_forward: number;
+    firewall: string;
+    nft_lines: number;
+    iptables_rules: number;
+    time_sync: string;
+  };
+  changes?: string[];
+  warnings?: string[];
+  blockers?: string[];
+};
+
+export type JobView = {
+  id: string;
+  kind: string;
+  subject: string;
+  status: 'running' | 'done' | 'failed';
+  started_at: string;
+  finished_at?: string;
+  log: string[];
+  error?: string;
+  result?: { node_id?: number };
+};

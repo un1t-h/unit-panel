@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"vpnpanel/internal/ca"
 	"vpnpanel/internal/config"
 	"vpnpanel/internal/secret"
 	"vpnpanel/internal/store"
@@ -42,6 +43,8 @@ type Panel struct {
 	master   []byte
 	secrets  *secret.Box
 	totpBox  *secret.Box
+	ca       *ca.CA
+	hub      *hub
 	log      *slog.Logger
 	srv      *http.Server
 	started  time.Time
@@ -50,6 +53,11 @@ type Panel struct {
 	mu       sync.Mutex
 	listener net.Listener
 	tlsConf  *tls.Config
+
+	agentListen   string
+	agentCert     *tls.Certificate
+	agentCertSANs string
+	jobs          *jobRunner
 }
 
 // New создаёт панель: открывает базу, готовит мастер-ключ и TLS.
@@ -76,17 +84,31 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (*Panel, erro
 		st.Close()
 		return nil, err
 	}
-	p := &Panel{
-		cfg:     cfg,
-		st:      st,
-		master:  master,
-		secrets: box,
-		totpBox: totpBox,
-		log:     log,
-		started: time.Now(),
-		nowFn:   time.Now,
-		limiter: newLimiter(),
+	caBox, err := secret.NewBox(master, "ca")
+	if err != nil {
+		st.Close()
+		return nil, err
 	}
+	authority, err := ca.LoadOrCreate(filepath.Join(cfg.DataDir, "ca"), caBox)
+	if err != nil {
+		st.Close()
+		return nil, fmt.Errorf("центр сертификации: %w", err)
+	}
+	p := &Panel{
+		cfg:         cfg,
+		st:          st,
+		master:      master,
+		secrets:     box,
+		totpBox:     totpBox,
+		ca:          authority,
+		log:         log,
+		started:     time.Now(),
+		nowFn:       time.Now,
+		limiter:     newLimiter(),
+		agentListen: cfg.AgentListen,
+		jobs:        newJobRunner(log),
+	}
+	p.hub = newHub(p)
 	return p, nil
 }
 
@@ -142,6 +164,9 @@ func (p *Panel) Serve(ctx context.Context) error {
 
 	if err := p.ensureSetupToken(ctx); err != nil {
 		p.log.Warn("не удалось подготовить код первичной настройки", "error", err)
+	}
+	if err := p.startAgentServer(ctx); err != nil {
+		p.log.Error("не удалось запустить слушатель агентов", "error", err)
 	}
 
 	serveErr := make(chan error, 4)

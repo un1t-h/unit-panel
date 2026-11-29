@@ -4,6 +4,7 @@ import { t } from './i18n';
 import Login from './pages/Login';
 import Setup from './pages/Setup';
 import Overview from './pages/Overview';
+import Nodes from './pages/Nodes';
 import Settings from './pages/Settings';
 import Layout, { type Page } from './components/Layout';
 
@@ -85,6 +86,7 @@ export default function App() {
   return (
     <Layout page={page} onNavigate={setPage} me={me} onLogout={logout}>
       {page === 'overview' && <Overview me={me} />}
+      {page === 'nodes' && <Nodes onChanged={() => undefined} />}
       {page === 'settings' && <Settings me={me} onMeChanged={setMe} />}
     </Layout>
   );
