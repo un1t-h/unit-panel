@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -37,6 +38,9 @@ type precheck struct {
 	AgentDir      bool
 	AgentRunning  bool
 	Port8444Busy  int
+	// PanelReachable — узел видит слушатель агентов панели (TLS 8444).
+	PanelReachable bool
+	PanelAddr      string
 
 	Changes  []string
 	Warnings []string
@@ -73,11 +77,24 @@ echo "TIME_SYNC=$(timedatectl show -p NTPSynchronized --value 2>/dev/null || ech
 echo "AGENT_DIR=$([ -d /opt/vpnpanel/agent ] && echo 1 || echo 0)"
 if docker inspect -f '{{.State.Running}}' vpnpanel-agent >/dev/null 2>&1; then echo "AGENT_RUNNING=1"; else echo "AGENT_RUNNING=0"; fi
 echo "PORT_8444_BUSY=$(ss -lntu 2>/dev/null | awk 'NR>1{print $5}' | grep -c ':8444$' || echo 0)"
+if [ -n "${PANEL_HOST:-}" ] && [ -n "${PANEL_PORT:-}" ]; then
+  if timeout 6 bash -c "exec 3<>/dev/tcp/$PANEL_HOST/$PANEL_PORT" 2>/dev/null; then
+    echo "PANEL_REACHABLE=1"
+  else
+    echo "PANEL_REACHABLE=0"
+  fi
+fi
 `
 
 // probe выполняет предпроверки и формирует отчёт «что будет изменено».
-func (p *Panel) probe(ctx context.Context, client *ssh.Client) precheck {
-	out, _, _, err := sshRun(client, "sh -c "+shellQuote(precheckScript))
+func (p *Panel) probe(ctx context.Context, client *ssh.Client, nodeAddress string) precheck {
+	agentURL := p.agentURLFor(nodeAddress)
+	u, perr := url.Parse(agentURL)
+	script := precheckScript
+	if perr == nil && u.Hostname() != "" {
+		script = fmt.Sprintf("PANEL_HOST=%s\nPANEL_PORT=%s\n", shellQuote(u.Hostname()), shellQuote(u.Port())) + script
+	}
+	out, _, _, err := sshRun(client, "sh -c "+shellQuote(script))
 	if err != nil {
 		return precheck{Blockers: []string{"не удалось выполнить предпроверки: " + err.Error()}}
 	}
@@ -92,23 +109,25 @@ func (p *Panel) probe(ctx context.Context, client *ssh.Client) precheck {
 		}
 	}
 	pc := precheck{
-		OSID:          kv["OS_ID"],
-		OSVersion:     kv["OS_VERSION"],
-		Arch:          kv["ARCH"],
-		Root:          kv["ROOT"] == "1",
-		SudoNoPass:    kv["SUDO_NOPASS"] == "1",
-		HasDocker:     kv["HAS_DOCKER"] == "1",
-		DockerVersion: kv["DOCKER_VERSION"],
-		DiskFreeMB:    parseInt(kv["DISK_FREE_MB"]),
-		MemMB:         parseInt(kv["MEM_MB"]),
-		IPForward:     int(parseInt(kv["IP_FORWARD"])),
-		UFW:           kv["UFW"],
-		NFTLines:      int(parseInt(kv["NFT_LINES"])),
-		IPTablesRules: int(parseInt(kv["IPTABLES_RULES"])),
-		TimeSync:      kv["TIME_SYNC"],
-		AgentDir:      kv["AGENT_DIR"] == "1",
-		AgentRunning:  kv["AGENT_RUNNING"] == "1",
-		Port8444Busy:  int(parseInt(kv["PORT_8444_BUSY"])),
+		OSID:           kv["OS_ID"],
+		OSVersion:      kv["OS_VERSION"],
+		Arch:           kv["ARCH"],
+		Root:           kv["ROOT"] == "1",
+		SudoNoPass:     kv["SUDO_NOPASS"] == "1",
+		HasDocker:      kv["HAS_DOCKER"] == "1",
+		DockerVersion:  kv["DOCKER_VERSION"],
+		DiskFreeMB:     parseInt(kv["DISK_FREE_MB"]),
+		MemMB:          parseInt(kv["MEM_MB"]),
+		IPForward:      int(parseInt(kv["IP_FORWARD"])),
+		UFW:            kv["UFW"],
+		NFTLines:       int(parseInt(kv["NFT_LINES"])),
+		IPTablesRules:  int(parseInt(kv["IPTABLES_RULES"])),
+		TimeSync:       kv["TIME_SYNC"],
+		AgentDir:       kv["AGENT_DIR"] == "1",
+		AgentRunning:   kv["AGENT_RUNNING"] == "1",
+		Port8444Busy:   int(parseInt(kv["PORT_8444_BUSY"])),
+		PanelAddr:      agentURL,
+		PanelReachable: kv["PANEL_REACHABLE"] == "1",
 	}
 
 	switch pc.OSID {
@@ -123,6 +142,13 @@ func (p *Panel) probe(ctx context.Context, client *ssh.Client) precheck {
 	}
 	if !pc.Root && !pc.SudoNoPass {
 		pc.Blockers = append(pc.Blockers, "нет root и нет sudo без пароля")
+	}
+	if !pc.PanelReachable && pc.PanelAddr != "" {
+		pc.Blockers = append(pc.Blockers, fmt.Sprintf(
+			"узел не видит панель на %s — агент не сможет подключиться. "+
+				"Если панель в локальной сети, пробросьте порт 8444 на роутере "+
+				"и запустите установщик с --public-addr <внешний IP или DDNS>:8444",
+			pc.PanelAddr))
 	}
 	if pc.DiskFreeMB > 0 && pc.DiskFreeMB < 1024 {
 		pc.Blockers = append(pc.Blockers, fmt.Sprintf("мало места на диске: %d МБ (нужно ≥1024)", pc.DiskFreeMB))
@@ -190,7 +216,7 @@ func (p *Panel) installNode(ctx context.Context, jobID string, node *store.Node,
 	defer client.Close()
 	log.Printf("SSH-соединение установлено: %s@%s", target.User, target.addr())
 
-	pc := p.probe(ctx, client)
+	pc := p.probe(ctx, client, node.Address)
 	for _, b := range pc.Blockers {
 		log.Printf("БЛОКЕР: %s", b)
 	}
@@ -462,13 +488,26 @@ docker version --format '{{.Server.Version}}'
 
 // agentURLFor определяет адрес панели для агента узла.
 func (p *Panel) agentURLFor(nodeAddress string) string {
-	host := p.publishedHost()
+	host, port := "", ""
+	if p.cfg.PublicAddr != "" {
+		if h, pp, err := net.SplitHostPort(p.cfg.PublicAddr); err == nil {
+			host, port = h, pp
+		} else {
+			host = p.cfg.PublicAddr
+		}
+	}
+	if host == "" {
+		host = p.publishedHost()
+	}
 	if host == "" {
 		host = p.localAddressFor(nodeAddress)
 	}
-	_, port, err := net.SplitHostPort(p.agentListen)
-	if err != nil || port == "" {
-		port = "8444"
+	if port == "" {
+		if _, pp, err := net.SplitHostPort(p.agentListen); err == nil && pp != "" {
+			port = pp
+		} else {
+			port = "8444"
+		}
 	}
 	return "https://" + net.JoinHostPort(host, port)
 }

@@ -16,6 +16,7 @@ IMAGE_PRESENT=0
 TLS="off"
 MODE="separate"
 IMAGE="vpnpanel:0.1.0"
+PUBLIC_ADDR=""
 INSTALL_DOCKER=1
 FORCE=0
 ADD_TO_GROUP=1
@@ -37,6 +38,11 @@ usage() {
   --tls off|auto       HTTPS с самоподписанным сертификатом (по умолчанию off)
   --mode separate|node где стоит панель (по умолчанию separate)
   --image IMAGE        образ панели (по умолчанию vpnpanel:0.1.0)
+  --public-addr HOST[:PORT]
+                       адрес, по которому панель видна удалённым узлам (внешний IP
+                       или DDNS-имя при пробросе порта). Нужен, если панель стоит
+                       в локальной сети, а узлы — в интернете. По умолчанию
+                       агенты получают адрес публикации портов (локальный).
   --no-docker-install  не устанавливать Docker, только проверить наличие
   --no-group           не добавлять пользователя в группу docker
   --force              перезаписать compose-файл без предупреждения
@@ -47,6 +53,7 @@ usage() {
   ./install.sh --listen local                   # только через SSH-туннель
   ./install.sh --listen 192.168.0.10:8443 --tls auto
   ./install.sh --dir /srv/vpnpanel --mode node
+  ./install.sh --public-addr 203.0.113.10:8444   # проброс порта снаружи
 EOF
 }
 
@@ -57,6 +64,7 @@ while [[ $# -gt 0 ]]; do
     --tls) TLS="$2"; shift 2 ;;
     --mode) MODE="$2"; shift 2 ;;
     --image) IMAGE="$2"; shift 2 ;;
+    --public-addr) PUBLIC_ADDR="$2"; shift 2 ;;
     --no-docker-install) INSTALL_DOCKER=0; shift ;;
     --no-group) ADD_TO_GROUP=0; shift ;;
     --force) FORCE=1; shift ;;
@@ -161,6 +169,23 @@ resolve_listen
 # Адрес публикации нужен и для compose, и для итогового вывода.
 HOST="${LISTEN%:*}"
 PORT="${LISTEN##*:}"
+
+# Публичный адрес (проброс порта/DDNS): агенты удалённых узлов пойдут по нему,
+# и он же должен попасть в сертификат панели.
+PUBLIC_HOST=""
+TLS_HOSTS="${HOST}"
+if [[ -n "$PUBLIC_ADDR" ]]; then
+  if [[ "$PUBLIC_ADDR" =~ ^\[(.+)\](:[0-9]+)?$ ]]; then
+    PUBLIC_HOST="${BASH_REMATCH[1]}"
+    [[ -n "${BASH_REMATCH[2]}" ]] || PUBLIC_ADDR="[${PUBLIC_HOST}]:8444"
+  elif [[ "$PUBLIC_ADDR" == *:* ]]; then
+    PUBLIC_HOST="${PUBLIC_ADDR%%:*}"
+  else
+    PUBLIC_HOST="$PUBLIC_ADDR"
+    PUBLIC_ADDR="${PUBLIC_ADDR}:8444"
+  fi
+  [[ "$PUBLIC_HOST" == "$HOST" ]] || TLS_HOSTS="${TLS_HOSTS} ${PUBLIC_HOST}"
+fi
 
 have_docker() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }
 
@@ -285,7 +310,8 @@ services:
       VPNPANEL_DATA_DIR: /data
       VPNPANEL_LISTEN: "0.0.0.0:8443"
       VPNPANEL_PUBLISHED: "${LISTEN}"
-      VPNPANEL_TLS_HOSTS: "${HOST}"
+      VPNPANEL_TLS_HOSTS: "${TLS_HOSTS}"
+      VPNPANEL_PUBLIC_ADDR: "${PUBLIC_ADDR}"
       VPNPANEL_TLS: "${TLS}"
       VPNPANEL_MODE: "${MODE}"
       VPNPANEL_LOG_LEVEL: info
@@ -311,7 +337,8 @@ exec docker run -d --name vpnpanel --restart unless-stopped \\
   -e VPNPANEL_DATA_DIR=/data \\
   -e VPNPANEL_LISTEN=0.0.0.0:8443 \\
   -e VPNPANEL_PUBLISHED=${LISTEN} \\
-  -e VPNPANEL_TLS_HOSTS=${HOST} \\
+  -e VPNPANEL_TLS_HOSTS="${TLS_HOSTS}" \\
+  -e VPNPANEL_PUBLIC_ADDR=${PUBLIC_ADDR} \\
   -e VPNPANEL_TLS=${TLS} \\
   -e VPNPANEL_MODE=${MODE} \\
   -e VPNPANEL_LOG_LEVEL=info \\
@@ -389,11 +416,28 @@ cat <<EOF
 Панель установлена.
 
   Адрес:        ${SCHEME}://${SHOW_HOST}:${PORT}
+EOF
+
+if [[ -n "$PUBLIC_ADDR" ]]; then
+  cat <<EOF
+  Адрес для узлов: https://${PUBLIC_ADDR}
+
+EOF
+fi
+
+cat <<EOF
   Каталог:      ${DIR}
   Состояние:    ${DIR}/data (включая master.key — сохраните его в надёжном месте)
   Compose:      ${COMPOSE_FILE}
 
 EOF
+
+if [[ -n "$PUBLIC_HOST" && "$PUBLIC_HOST" != "127.0.0.1" && "$PUBLIC_HOST" != "localhost" ]]; then
+  case "$PUBLIC_HOST" in
+    10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*)
+      warn "публичный адрес ${PUBLIC_HOST} частный — удалённые узлы его не увидят" ;;
+  esac
+fi
 
 if [[ $HOST_IS_LOCAL -eq 0 && "$TLS" != "auto" ]]; then
   warn "панель доступна в локальной сети по HTTP. Включите HTTPS: --tls auto"

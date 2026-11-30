@@ -35,6 +35,10 @@ type Config struct {
 	Listen  string
 	// Published — адрес, по которому панель доступна снаружи (Docker публикует порт).
 	Published string
+	// PublicAddr — адрес панели для агентов, если он отличается от адреса
+	// публикации портов: внешний IP или DDNS-имя при пробросе порта на роутере.
+	// Формат: host или host:port.
+	PublicAddr string
 	// TLSHosts — дополнительные имена/IP для сертификата панели.
 	TLSHosts    []string
 	AgentListen string
@@ -52,6 +56,7 @@ func FromEnv() (Config, error) {
 		DataDir:     env("VPNPANEL_DATA_DIR", "/data"),
 		Listen:      env("VPNPANEL_LISTEN", "127.0.0.1:8443"),
 		Published:   env("VPNPANEL_PUBLISHED", ""),
+		PublicAddr:  strings.TrimSpace(env("VPNPANEL_PUBLIC_ADDR", "")),
 		TLSHosts:    splitEnv("VPNPANEL_TLS_HOSTS"),
 		AgentListen: env("VPNPANEL_AGENT_LISTEN", "0.0.0.0:8444"),
 		TLS:         TLSMode(strings.ToLower(env("VPNPANEL_TLS", string(TLSOff)))),
@@ -87,6 +92,21 @@ func (c Config) Validate() error {
 	case ModeSeparate, ModeNode:
 	default:
 		return fmt.Errorf("неизвестный режим размещения %q (допустимо: separate, node)", c.Mode)
+	}
+	if c.PublicAddr != "" {
+		host := c.PublicAddr
+		if h, port, err := net.SplitHostPort(c.PublicAddr); err == nil {
+			host = h
+			if port == "" {
+				return fmt.Errorf("у публичного адреса %q не указан порт", c.PublicAddr)
+			}
+		}
+		if host == "" {
+			return fmt.Errorf("некорректный публичный адрес %q", c.PublicAddr)
+		}
+		if strings.ContainsAny(host, " /:") {
+			return fmt.Errorf("публичный адрес %q должен быть вида host или host:port, без схемы", c.PublicAddr)
+		}
 	}
 	if c.TLS == TLSAuto {
 		if (c.TLSCert == "") != (c.TLSKey == "") {

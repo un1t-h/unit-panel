@@ -144,13 +144,30 @@ type agentConfig struct {
 // ensureAgentTLS готовит сертификат mTLS-слушателя с IP текущих интерфейсов.
 func (p *Panel) ensureAgentTLS() (tls.Certificate, error) {
 	ips := localIPs()
-	// В режиме bridge контейнер не видит адрес хоста — добавляем адрес публикации.
-	for _, h := range p.cfg.TLSHosts {
+	dns := []string{"localhost"}
+	addHost := func(h string) {
+		h = strings.TrimSpace(h)
+		if h == "" {
+			return
+		}
 		if ip := net.ParseIP(h); ip != nil {
 			ips = append(ips, ip)
+			return
 		}
+		dns = append(dns, h)
 	}
-	fingerprint := strings.Join(ipStrings(ips), ",")
+	// В режиме bridge контейнер не видит адрес хоста — добавляем адрес публикации.
+	for _, h := range p.cfg.TLSHosts {
+		addHost(h)
+	}
+	// Внешний адрес (проброс порта или DDNS) тоже должен попасть в сертификат,
+	// иначе агент снаружи не проверит TLS.
+	if h, _, err := net.SplitHostPort(p.cfg.PublicAddr); err == nil {
+		addHost(h)
+	} else {
+		addHost(p.cfg.PublicAddr)
+	}
+	fingerprint := strings.Join(ipStrings(ips), ",") + "|" + strings.Join(dns, ",")
 
 	p.mu.Lock()
 	if p.agentCert != nil && p.agentCertSANs == fingerprint {
@@ -163,7 +180,7 @@ func (p *Panel) ensureAgentTLS() (tls.Certificate, error) {
 	}
 	p.mu.Unlock()
 
-	leaf, err := p.ca.IssueServer("vpnpanel-agent", ips, []string{"localhost"}, 365*24*time.Hour)
+	leaf, err := p.ca.IssueServer("vpnpanel-agent", ips, dns, 365*24*time.Hour)
 	if err != nil {
 		return tls.Certificate{}, err
 	}

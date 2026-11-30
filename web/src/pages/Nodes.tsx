@@ -458,6 +458,15 @@ function AddNode({ onCancel, onDone }: { onCancel: () => void; onDone: () => voi
               <dt>{t('nodes.time')}</dt>
               <dd>{probe.report.time_sync}</dd>
             </div>
+            <div>
+              <dt>{t('nodes.panel_reach')}</dt>
+              <dd>
+                {probe.report.panel_reachable
+                  ? t('nodes.panel_reach.ok')
+                  : t('nodes.panel_reach.fail')}
+                {probe.report.panel_addr ? ` · ${probe.report.panel_addr}` : ''}
+              </dd>
+            </div>
           </dl>
 
           {blockers.length > 0 && (

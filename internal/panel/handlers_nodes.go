@@ -173,27 +173,29 @@ func (p *Panel) handleNodeProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	defer client.Close()
 
-	pc := p.probe(r.Context(), client)
+	pc := p.probe(r.Context(), client, req.Address)
 	p.audit(r, "node.probe", req.Address, "ok", "")
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"fingerprint": req.Expected,
 		"confirmed":   req.Expected != "",
 		"report": map[string]any{
-			"os":             pc.OSID,
-			"os_version":     pc.OSVersion,
-			"arch":           pc.Arch,
-			"root":           pc.Root,
-			"sudo_nopass":    pc.SudoNoPass,
-			"docker":         pc.HasDocker,
-			"docker_version": pc.DockerVersion,
-			"disk_free_mb":   pc.DiskFreeMB,
-			"mem_mb":         pc.MemMB,
-			"ip_forward":     pc.IPForward,
-			"firewall":       pc.UFW,
-			"nft_lines":      pc.NFTLines,
-			"iptables_rules": pc.IPTablesRules,
-			"time_sync":      pc.TimeSync,
+			"os":              pc.OSID,
+			"os_version":      pc.OSVersion,
+			"arch":            pc.Arch,
+			"root":            pc.Root,
+			"sudo_nopass":     pc.SudoNoPass,
+			"docker":          pc.HasDocker,
+			"docker_version":  pc.DockerVersion,
+			"disk_free_mb":    pc.DiskFreeMB,
+			"mem_mb":          pc.MemMB,
+			"ip_forward":      pc.IPForward,
+			"firewall":        pc.UFW,
+			"nft_lines":       pc.NFTLines,
+			"iptables_rules":  pc.IPTablesRules,
+			"time_sync":       pc.TimeSync,
+			"panel_reachable": pc.PanelReachable,
+			"panel_addr":      pc.PanelAddr,
 		},
 		"changes":  pc.Changes,
 		"warnings": pc.Warnings,

@@ -185,6 +185,8 @@ export type ProbeReport = {
     nft_lines: number;
     iptables_rules: number;
     time_sync: string;
+    panel_reachable: boolean;
+    panel_addr: string;
   };
   changes?: string[];
   warnings?: string[];
