@@ -30,6 +30,9 @@ type routingDocJSON struct {
 	// LocalPorts — порты панели на этом узле: их ответы не должны уходить в туннель,
 	// иначе внешние соединения к панели ломаются (асимметричная маршрутизация).
 	LocalPorts []string `json:"local_ports"`
+	// AWGPort — UDP-порт AmneziaWG. Ответы клиентам обязаны идти напрямую,
+	// иначе handshake приходит к клиенту с чужого адреса и он его отбрасывает.
+	AWGPort int `json:"awg_port"`
 }
 
 type ruleJSON struct {
@@ -97,10 +100,20 @@ func (p *Panel) buildRoutingDoc(ctx context.Context, node *store.Node) (*routing
 		Mark:         1,
 		EndpointAddr: endpoint,
 		LocalPorts:   p.localServePorts(),
+		AWGPort:      p.awgServicePort(ctx, node.ID),
 		TLDs:         []string{".ru", ".рф", ".su"},
 		Lists:        lists,
 		Rules:        ruleOut,
 	}, nil
+}
+
+// awgServicePort возвращает порт AmneziaWG на узле (0 — сервиса нет).
+func (p *Panel) awgServicePort(ctx context.Context, nodeID int64) int {
+	svc, err := p.st.NodeService(ctx, nodeID, awgServiceName)
+	if err != nil {
+		return 0
+	}
+	return svc.Port
 }
 
 // localServePorts возвращает порты, которые слушает сама панель на этом узле.

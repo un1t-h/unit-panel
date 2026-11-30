@@ -27,6 +27,8 @@ type routingConf struct {
 	Rules        []ruleEntry `json:"rules"`
 	// LocalPorts — порты панели: их ответы идут напрямую, мимо туннеля.
 	LocalPorts []string `json:"local_ports"`
+	// AWGPort — UDP-порт AmneziaWG: служебные пакеты клиентам идут напрямую.
+	AWGPort int `json:"awg_port"`
 }
 
 // listRef — ссылка на список, который агент скачивает у панели.
@@ -132,7 +134,11 @@ func (a *Agent) setLocalPortExemptions(ctx context.Context, cfg *routingConf, ad
 		return
 	}
 	seen := map[string]bool{}
-	for _, port := range cfg.LocalPorts {
+	ports := append([]string{}, cfg.LocalPorts...)
+	if cfg.AWGPort > 0 {
+		ports = append(ports, strconv.Itoa(cfg.AWGPort))
+	}
+	for _, port := range ports {
 		port = strings.TrimSpace(port)
 		if port == "" || seen[port] {
 			continue
@@ -181,6 +187,14 @@ func renderRouting(cfg *routingConf) string {
 			fmt.Fprintf(&b, "    tcp sport %s meta mark set 0 return\n", port)
 			if hook == "prerouting" {
 				fmt.Fprintf(&b, "    tcp dport %s return\n", port)
+			}
+		}
+		// Пакеты AmneziaWG: рукопожатие и сам туннель до клиента. Если их
+		// отправить в туннель, клиент получит ответ с чужого адреса и отбросит.
+		if cfg.AWGPort > 0 {
+			fmt.Fprintf(&b, "    udp sport %d meta mark set 0 return\n", cfg.AWGPort)
+			if hook == "prerouting" {
+				fmt.Fprintf(&b, "    udp dport %d return\n", cfg.AWGPort)
 			}
 		}
 		b.WriteString("    meta mark " + mark + " return\n")
