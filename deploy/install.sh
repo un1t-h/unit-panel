@@ -10,6 +10,9 @@ set -euo pipefail
 
 DIR="/opt/vpnpanel"
 LISTEN="auto"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SRC_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+IMAGE_PRESENT=0
 TLS="off"
 MODE="separate"
 IMAGE="vpnpanel:0.1.0"
@@ -177,6 +180,37 @@ install_docker() {
   systemctl enable --now docker >/dev/null 2>&1 || true
 }
 
+# Готовит образ панели: локальный — использует, отсутствующий — собирает
+# из исходников репозитория, иначе пробует скачать из реестра.
+prepare_image() {
+  local commit have_commit
+  commit="$(git -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  have_commit="$(docker image inspect -f '{{ index .Config.Labels "vpnpanel.commit" }}' "$IMAGE" 2>/dev/null || true)"
+
+  if [[ -n "$have_commit" && "$have_commit" == "$commit" ]]; then
+    log "Образ $IMAGE уже собран из этого коммита"
+    IMAGE_PRESENT=1
+    return
+  fi
+  if [[ "$IMAGE" == vpnpanel:* && -f "$SRC_DIR/Dockerfile" && -f "$SRC_DIR/go.mod" ]]; then
+    log "Собираю образ $IMAGE из исходников (первый раз 2–4 минуты)"
+    docker build -t "$IMAGE" \
+      --label "vpnpanel.commit=$commit" \
+      --build-arg "COMMIT=$commit" "$SRC_DIR" >/dev/null 2>&1 \
+      || die "не удалось собрать образ. Проверьте: docker build -t $IMAGE $SRC_DIR"
+    IMAGE_PRESENT=1
+    return
+  fi
+  if docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    log "Использую локальный образ $IMAGE"
+    IMAGE_PRESENT=1
+    return
+  fi
+  log "Скачиваю образ $IMAGE из реестра"
+  docker pull "$IMAGE" >/dev/null 2>&1 || die "образ $IMAGE недоступен: соберите его (make image) или укажите --image <реестр/образ:тег>"
+  IMAGE_PRESENT=1
+}
+
 if command -v docker >/dev/null 2>&1; then
   log "Docker уже установлен: $(docker --version)"
   systemctl is-active --quiet docker || systemctl start docker
@@ -206,6 +240,8 @@ if docker compose version >/dev/null 2>&1; then
 else
   warn "плагин docker compose не найден — запускаю панель через docker run"
 fi
+
+prepare_image
 
 log "Каталог установки: $DIR"
 mkdir -p "$DIR/data"
@@ -286,7 +322,6 @@ chmod 755 "$DIR/run.sh"
 log "Запускаю панель"
 cd "$DIR"
 if [[ $HAVE_COMPOSE -eq 1 ]]; then
-  docker compose pull -q 2>/dev/null || true
   # Контейнер мог быть создан другим способом (docker run) или с прежней сетью —
   # убираем его, чтобы compose создал свой без конфликта имён.
   docker rm -f vpnpanel >/dev/null 2>&1 || true
