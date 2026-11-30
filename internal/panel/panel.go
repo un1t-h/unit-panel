@@ -60,6 +60,7 @@ type Panel struct {
 	agentCert     *tls.Certificate
 	agentCertSANs string
 	jobs          *jobRunner
+	fo            *failoverMonitor
 }
 
 // New создаёт панель: открывает базу, готовит мастер-ключ и TLS.
@@ -110,6 +111,7 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (*Panel, erro
 		counters:    newCounterCache(),
 		agentListen: cfg.AgentListen,
 		jobs:        newJobRunner(log),
+		fo:          newFailoverMonitor(),
 	}
 	p.hub = newHub(p)
 	return p, nil
@@ -186,6 +188,7 @@ func (p *Panel) Serve(ctx context.Context) error {
 	go p.janitor(ctx)
 	go p.statsLoop2(ctx)
 	go p.listsLoop(ctx)
+	go p.startFailover(ctx)
 	go p.backupLoop(ctx)
 
 	for {

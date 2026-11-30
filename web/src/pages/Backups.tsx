@@ -28,6 +28,8 @@ export default function Backups() {
 
   useEffect(() => {
     void load();
+    const id = window.setInterval(() => void load(), 30000);
+    return () => window.clearInterval(id);
   }, [load]);
 
   const create = async (e: React.FormEvent) => {

@@ -1,6 +1,8 @@
 package panel
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -117,14 +119,21 @@ func (p *Panel) handleTopology(w http.ResponseWriter, r *http.Request) {
 	chains, _ := p.st.Chains(r.Context())
 	chainViews := make([]map[string]any, 0, len(chains))
 	for _, c := range chains {
+		var backupID any
+		if c.BackupChainID.Valid {
+			backupID = c.BackupChainID.Int64
+		}
+		active := p.activeChainFor(r.Context(), c.EntryNodeID, chains)
 		chainViews = append(chainViews, map[string]any{
-			"id":            c.ID,
-			"name":          c.Name,
-			"entry_node_id": c.EntryNodeID,
-			"exit_node_id":  c.ExitNodeID,
-			"mode":          c.Mode,
-			"on_failure":    c.OnFailure,
-			"links":         c.LinkIDs,
+			"id":              c.ID,
+			"name":            c.Name,
+			"entry_node_id":   c.EntryNodeID,
+			"exit_node_id":    c.ExitNodeID,
+			"mode":            c.Mode,
+			"on_failure":      c.OnFailure,
+			"links":           c.LinkIDs,
+			"backup_chain_id": backupID,
+			"active":          active != nil && active.ID == c.ID,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -135,12 +144,13 @@ func (p *Panel) handleTopology(w http.ResponseWriter, r *http.Request) {
 }
 
 type createChainRequest struct {
-	Name        string  `json:"name"`
-	EntryNodeID int64   `json:"entry_node_id"`
-	ExitNodeID  int64   `json:"exit_node_id"`
-	LinkIDs     []int64 `json:"link_ids"`
-	Mode        string  `json:"mode"`
-	OnFailure   string  `json:"on_failure"`
+	Name          string  `json:"name"`
+	EntryNodeID   int64   `json:"entry_node_id"`
+	ExitNodeID    int64   `json:"exit_node_id"`
+	LinkIDs       []int64 `json:"link_ids"`
+	Mode          string  `json:"mode"`
+	OnFailure     string  `json:"on_failure"`
+	BackupChainID int64   `json:"backup_chain_id"`
 }
 
 func (p *Panel) handleChainCreate(w http.ResponseWriter, r *http.Request) {
@@ -159,14 +169,23 @@ func (p *Panel) handleChainCreate(w http.ResponseWriter, r *http.Request) {
 	if req.OnFailure != store.FailClosed && req.OnFailure != store.FailOpen {
 		req.OnFailure = store.FailClosed
 	}
-	chain, err := p.st.CreateChain(r.Context(), store.Chain{
+	created := store.Chain{
 		Name:        req.Name,
 		EntryNodeID: req.EntryNodeID,
 		ExitNodeID:  req.ExitNodeID,
 		Mode:        req.Mode,
 		OnFailure:   req.OnFailure,
 		LinkIDs:     req.LinkIDs,
-	})
+	}
+	if req.BackupChainID > 0 {
+		if err := p.checkBackupChain(r.Context(), 0, req.EntryNodeID, req.BackupChainID); err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_backup", err.Error())
+			return
+		}
+		created.BackupChainID.Valid = true
+		created.BackupChainID.Int64 = req.BackupChainID
+	}
+	chain, err := p.st.CreateChain(r.Context(), created)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "chain_failed", err.Error())
 		return
@@ -176,8 +195,9 @@ func (p *Panel) handleChainCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 type updateChainRequest struct {
-	Mode      string `json:"mode"`
-	OnFailure string `json:"on_failure"`
+	Mode          string `json:"mode"`
+	OnFailure     string `json:"on_failure"`
+	BackupChainID *int64 `json:"backup_chain_id"`
 }
 
 func (p *Panel) handleChainUpdate(w http.ResponseWriter, r *http.Request) {
@@ -202,12 +222,54 @@ func (p *Panel) handleChainUpdate(w http.ResponseWriter, r *http.Request) {
 	if req.OnFailure == store.FailClosed || req.OnFailure == store.FailOpen {
 		chain.OnFailure = req.OnFailure
 	}
+	newBackup := chain.BackupChainID
+	if req.BackupChainID != nil {
+		if *req.BackupChainID == 0 {
+			newBackup.Valid = false
+		} else {
+			if err := p.checkBackupChain(r.Context(), id, chain.EntryNodeID, *req.BackupChainID); err != nil {
+				writeErr(w, http.StatusBadRequest, "bad_backup", err.Error())
+				return
+			}
+			newBackup.Valid = true
+			newBackup.Int64 = *req.BackupChainID
+		}
+		chain.BackupChainID = newBackup
+	}
 	if err := p.st.UpdateChain(r.Context(), *chain); err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "не удалось сохранить цепочку")
 		return
 	}
 	p.audit(r, "chain.update", chain.Name, "ok", chain.Mode+" "+chain.OnFailure)
-	writeJSON(w, http.StatusOK, map[string]any{"mode": chain.Mode, "on_failure": chain.OnFailure})
+	var backupID any
+	if chain.BackupChainID.Valid {
+		backupID = chain.BackupChainID.Int64
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"mode": chain.Mode, "on_failure": chain.OnFailure, "backup_chain_id": backupID,
+	})
+}
+
+// checkBackupChain проверяет, что резервная цепочка подходит: тот же входной узел,
+// другой выход и не она сама.
+func (p *Panel) checkBackupChain(ctx context.Context, selfID, entryNodeID, backupID int64) error {
+	if backupID == selfID {
+		return errors.New("цепочка не может быть резервом для самой себя")
+	}
+	backup, err := p.st.Chain(ctx, backupID)
+	if err != nil {
+		return errors.New("резервная цепочка не найдена")
+	}
+	if backup.EntryNodeID != entryNodeID {
+		return errors.New("у резервной цепочки другой входной узел — переключение невозможно")
+	}
+	if backup.ExitNodeID == 0 {
+		return errors.New("у резервной цепочки нет выходного узла")
+	}
+	if other, err := p.st.Chain(ctx, selfID); err == nil && other.ExitNodeID == backup.ExitNodeID {
+		return errors.New("резервная цепочка ведёт через тот же выходной узел")
+	}
+	return nil
 }
 
 func (p *Panel) handleChainDelete(w http.ResponseWriter, r *http.Request) {

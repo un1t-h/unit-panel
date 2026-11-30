@@ -1,0 +1,75 @@
+# Игровые сервисы и платформы, которым нужен прямой выход (без цепочки).
+# Домены и поддомены; строки с # игнорируются.
+# Обновляется вручную: список короткий и стабильный.
+
+# Valve / Steam
+steampowered.com
+steamcommunity.com
+steamcontent.com
+steamstatic.com
+steamusercontent.com
+valvesoftware.com
+valve.net
+csgo.com
+dota2.com
+teamfortress.com
+
+# Epic Games
+epicgames.com
+epicgames.dev
+unrealengine.com
+fortnite.com
+
+# Electronic Arts
+ea.com
+origin.com
+eamobile.com
+battlefield.com
+apexlegends.com
+
+# Activision Blizzard
+battle.net
+blizzard.com
+callofduty.com
+overwatch.com
+worldofwarcraft.com
+
+# Ubisoft
+ubisoft.com
+ubi.com
+rainbow6.com
+
+# Rockstar / Take-Two
+rockstargames.com
+take2games.com
+
+# Riot Games
+riotgames.com
+leagueoflegends.com
+valorant.com
+
+# Wargaming
+wargaming.net
+worldoftanks.com
+worldofwarships.com
+worldofwarplanes.com
+
+# Консоли
+playstation.com
+playstation.net
+playstation.network
+sonyentertainmentnetwork.com
+xbox.com
+xboxlive.com
+xboxservices.com
+nintendo.com
+nintendo.net
+
+# Прочее
+minecraft.net
+mojang.com
+hoyoverse.com
+mihoyo.com
+genshinimpact.com
+garena.com
+roblox.com

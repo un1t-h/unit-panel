@@ -52,6 +52,11 @@ var BuiltinLists = []ListSource{
 		Kind: KindCIDR, Target: ActionDirect, Enabled: true, License: "MIT",
 	},
 	{
+		Key: "games-direct", Name: "Игровые сервисы напрямую (Steam, Epic, консоли)",
+		URL:  "https://raw.githubusercontent.com/un1t-h/unit-panel/main/lists/games-direct.txt",
+		Kind: KindDomain, Target: ActionDirect, Enabled: true, License: "MIT",
+	},
+	{
 		Key: "blocked-domains", Name: "Заблокированные домены (Re:filter)",
 		URL:  "https://raw.githubusercontent.com/1andrevich/Re-filter-lists/main/domains_all.lst",
 		Kind: KindDomain, Target: ActionProxy, Enabled: true, License: "MIT",
@@ -61,6 +66,12 @@ var BuiltinLists = []ListSource{
 		URL:  "https://raw.githubusercontent.com/1andrevich/Re-filter-lists/main/ipsum.lst",
 		Kind: KindCIDR, Target: ActionProxy, Enabled: true, License: "MIT",
 	},
+}
+
+// SetListEnabled включает или выключает источник списка.
+func (s *Store) SetListEnabled(ctx context.Context, key string, enabled bool) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE list_source SET enabled = ? WHERE key = ?`, boolInt(enabled), key)
+	return err
 }
 
 // EnsureListSources создаёт недостающие источники.

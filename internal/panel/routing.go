@@ -41,13 +41,7 @@ func (p *Panel) buildRoutingDoc(ctx context.Context, node *store.Node) (*routing
 	if err != nil {
 		return nil, err
 	}
-	var chain *store.Chain
-	for i := range chains {
-		if chains[i].EntryNodeID == node.ID {
-			chain = &chains[i]
-			break
-		}
-	}
+	chain := p.activeChainFor(ctx, node.ID, chains)
 	if chain == nil {
 		return &routingDocJSON{Enabled: false}, nil
 	}
@@ -103,6 +97,32 @@ func (p *Panel) buildRoutingDoc(ctx context.Context, node *store.Node) (*routing
 		Lists:        lists,
 		Rules:        ruleOut,
 	}, nil
+}
+
+// activeChainFor выбирает цепочку входного узла: после переключения на резерв —
+// резервную, иначе основную (с настроенным резервом), иначе первую.
+func (p *Panel) activeChainFor(ctx context.Context, nodeID int64, chains []store.Chain) *store.Chain {
+	activeID, _ := p.st.ActiveChain(ctx, nodeID)
+	var first, primary *store.Chain
+	for i := range chains {
+		c := &chains[i]
+		if c.EntryNodeID != nodeID {
+			continue
+		}
+		if activeID != 0 && c.ID == activeID {
+			return c
+		}
+		if first == nil {
+			first = c
+		}
+		if primary == nil && c.BackupChainID.Valid {
+			primary = c
+		}
+	}
+	if primary != nil {
+		return primary
+	}
+	return first
 }
 
 // buildEngineFromDB собирает движок решений для пробника.
@@ -292,6 +312,29 @@ func (p *Panel) handleRuleDelete(w http.ResponseWriter, r *http.Request) {
 	p.audit(r, "routing.rule_delete", strconv.FormatInt(id, 10), "ok", "")
 	p.reapplyEntryNodes(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleListToggle включает или выключает список в маршрутизации.
+func (p *Panel) handleListToggle(w http.ResponseWriter, r *http.Request) {
+	key := r.PathValue("key")
+	if key == "" {
+		writeErr(w, http.StatusBadRequest, "bad_key", "не указан список")
+		return
+	}
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.Enabled == nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "нужно поле enabled")
+		return
+	}
+	if err := p.st.SetListEnabled(r.Context(), key, *req.Enabled); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "не удалось сохранить список")
+		return
+	}
+	p.audit(r, "routing.list_toggle", key, "ok", map[bool]string{true: "включён", false: "выключен"}[*req.Enabled])
+	p.reapplyEntryNodes(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{"key": key, "enabled": *req.Enabled})
 }
 
 // handleListsRefresh запускает обновление списков в фоне.

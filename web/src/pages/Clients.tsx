@@ -27,6 +27,8 @@ export default function Clients() {
 
   useEffect(() => {
     void load();
+    const id = window.setInterval(() => void load(), 15000);
+    return () => window.clearInterval(id);
   }, [load]);
 
   const showConfig = async (profile: ProfileItem) => {

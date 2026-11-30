@@ -31,8 +31,10 @@ export default function Overview({ me }: Props) {
       }
     };
     void load();
+    const id = window.setInterval(() => void load(), 15000);
     return () => {
       alive = false;
+      window.clearInterval(id);
     };
   }, []);
 

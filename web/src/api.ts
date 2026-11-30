@@ -271,6 +271,8 @@ export type LinkItem = {
 };
 
 export type ChainItem = {
+  backup_chain_id?: number | null;
+  active?: boolean;
   id: number;
   name: string;
   entry_node_id: number;

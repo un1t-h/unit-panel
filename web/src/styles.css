@@ -483,6 +483,10 @@ dl.grid.compact {
   gap: 10px;
   margin: 14px 0;
 }
+.stack.tight {
+  gap: 6px;
+}
+
 h2.tight {
   margin-bottom: 2px;
 }

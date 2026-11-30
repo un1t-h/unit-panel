@@ -15,10 +15,18 @@ import Layout, { type Page } from './components/Layout';
 
 type Phase = 'loading' | 'setup' | 'login' | 'ready' | 'error';
 
+const PAGES: Page[] = ['overview', 'nodes', 'clients', 'topology', 'routing', 'stats', 'backups', 'settings'];
+
+// Вкладка живёт в адресе (#/nodes): перезагрузка страницы возвращает туда же.
+function pageFromHash(): Page {
+  const value = window.location.hash.replace(/^#\/?/, '');
+  return PAGES.includes(value as Page) ? (value as Page) : 'overview';
+}
+
 export default function App() {
   const [phase, setPhase] = useState<Phase>('loading');
   const [me, setMe] = useState<Me | null>(null);
-  const [page, setPage] = useState<Page>('overview');
+  const [page, setPage] = useState<Page>(pageFromHash);
   const [error, setError] = useState('');
 
   const bootstrap = useCallback(async () => {
@@ -46,6 +54,19 @@ export default function App() {
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+
+  useEffect(() => {
+    const onHash = () => setPage(pageFromHash());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  useEffect(() => {
+    const target = `#/${page}`;
+    if (window.location.hash !== target) {
+      window.history.replaceState(null, '', target);
+    }
+  }, [page]);
 
   const onLoggedIn = useCallback(async () => {
     await bootstrap();

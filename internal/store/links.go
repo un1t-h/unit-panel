@@ -35,9 +35,11 @@ type Chain struct {
 	ExitNodeID  int64
 	Mode        string // ru-direct | blocked-only
 	OnFailure   string // fail-closed | fail-open
-	CreatedAt   int64
-	UpdatedAt   int64
-	LinkIDs     []int64
+	// BackupChainID — цепочка, на которую переключаемся при обрыве (NULL — нет резерва).
+	BackupChainID sql.NullInt64
+	CreatedAt     int64
+	UpdatedAt     int64
+	LinkIDs       []int64
 }
 
 // Режимы маршрутизации и поведения при обрыве (ТЗ §8, §9).
@@ -137,10 +139,14 @@ func (s *Store) CreateChain(ctx context.Context, c Chain) (*Chain, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	var backup any
+	if c.BackupChainID.Valid {
+		backup = c.BackupChainID.Int64
+	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO chain
-		(name, entry_node_id, exit_node_id, mode, on_failure, created_at, updated_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?)`,
-		c.Name, c.EntryNodeID, c.ExitNodeID, c.Mode, c.OnFailure, ts, ts)
+		(name, entry_node_id, exit_node_id, mode, on_failure, backup_chain_id, created_at, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.Name, c.EntryNodeID, c.ExitNodeID, c.Mode, c.OnFailure, backup, ts, ts)
 	if err != nil {
 		return nil, err
 	}
@@ -164,8 +170,9 @@ func (s *Store) CreateChain(ctx context.Context, c Chain) (*Chain, error) {
 func (s *Store) Chain(ctx context.Context, id int64) (*Chain, error) {
 	var c Chain
 	err := s.db.QueryRowContext(ctx, `SELECT id, name, entry_node_id, exit_node_id, mode, on_failure,
-		created_at, updated_at FROM chain WHERE id = ?`, id).
-		Scan(&c.ID, &c.Name, &c.EntryNodeID, &c.ExitNodeID, &c.Mode, &c.OnFailure, &c.CreatedAt, &c.UpdatedAt)
+		backup_chain_id, created_at, updated_at FROM chain WHERE id = ?`, id).
+		Scan(&c.ID, &c.Name, &c.EntryNodeID, &c.ExitNodeID, &c.Mode, &c.OnFailure,
+			&c.BackupChainID, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -217,10 +224,45 @@ func (s *Store) Chains(ctx context.Context) ([]Chain, error) {
 	return out, nil
 }
 
-// UpdateChain сохраняет режим и поведение цепочки.
+// UpdateChain сохраняет режим, поведение при обрыве и резервную цепочку.
 func (s *Store) UpdateChain(ctx context.Context, c Chain) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE chain SET mode = ?, on_failure = ?, updated_at = ? WHERE id = ?`,
-		c.Mode, c.OnFailure, now(), c.ID)
+	var backup any
+	if c.BackupChainID.Valid {
+		backup = c.BackupChainID.Int64
+	}
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE chain SET mode = ?, on_failure = ?, backup_chain_id = ?, updated_at = ? WHERE id = ?`,
+		c.Mode, c.OnFailure, backup, now(), c.ID)
+	return err
+}
+
+// ActiveChain возвращает цепочку, включённую для входного узла после переключения.
+func (s *Store) ActiveChain(ctx context.Context, entryNodeID int64) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT chain_id FROM chain_active WHERE entry_node_id = ?`, entryNodeID).Scan(&id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return id, nil
+}
+
+// SetActiveChain запоминает переключение на резервную цепочку.
+func (s *Store) SetActiveChain(ctx context.Context, entryNodeID, chainID int64, reason string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO chain_active(entry_node_id, chain_id, since, reason)
+		VALUES(?, ?, ?, ?)
+		ON CONFLICT(entry_node_id) DO UPDATE SET chain_id = excluded.chain_id,
+			since = excluded.since, reason = excluded.reason`,
+		entryNodeID, chainID, now(), reason)
+	return err
+}
+
+// ClearActiveChain возвращает входной узел на основную цепочку.
+func (s *Store) ClearActiveChain(ctx context.Context, entryNodeID int64) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM chain_active WHERE entry_node_id = ?`, entryNodeID)
 	return err
 }
 

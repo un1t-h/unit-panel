@@ -325,6 +325,19 @@ var migrations = []migration{
 			)`,
 		},
 	},
+	{
+		version: 7,
+		name:    "chain failover",
+		stmts: []string{
+			`ALTER TABLE chain ADD COLUMN backup_chain_id INTEGER REFERENCES chain(id) ON DELETE SET NULL`,
+			`CREATE TABLE IF NOT EXISTS chain_active (
+				entry_node_id INTEGER PRIMARY KEY REFERENCES node(id) ON DELETE CASCADE,
+				chain_id      INTEGER NOT NULL REFERENCES chain(id) ON DELETE CASCADE,
+				since         INTEGER NOT NULL,
+				reason        TEXT    NOT NULL DEFAULT ''
+			)`,
+		},
+	},
 }
 
 // SchemaVersion возвращает версию, которую ожидает бинарник.

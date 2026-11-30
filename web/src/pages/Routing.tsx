@@ -21,6 +21,8 @@ export default function RoutingPage() {
 
   useEffect(() => {
     void load();
+    const id = window.setInterval(() => void load(), 15000);
+    return () => window.clearInterval(id);
   }, [load]);
 
   const refresh = async () => {
@@ -35,6 +37,24 @@ export default function RoutingPage() {
     }
   };
 
+  const toggleList = async (key: string, enabled: boolean) => {
+    try {
+      await api.put(`/api/lists/${key}`, { enabled });
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const setMode = async (chainID: number, mode: string) => {
+    try {
+      await api.put(`/api/chains/${chainID}`, { mode });
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
   const probe = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -45,10 +65,65 @@ export default function RoutingPage() {
     }
   };
 
+  const failOpenChain = state.chains.find((c) => c.on_failure === 'fail-open');
+
   return (
     <div className="stack">
       <h1>{t('routing.title')}</h1>
       {error && <p className="error">{error}</p>}
+
+      <div className="card">
+        <div className="row between">
+          <h2>{t('routing.presets')}</h2>
+          <button className="ghost small" disabled={busy} onClick={() => void refresh()}>
+            {t('routing.refresh')}
+          </button>
+        </div>
+
+        {state.chains.length > 0 && (
+          <div className="row gap wrap">
+            {state.chains.map((c) => (
+              <label className="field inline-field" key={c.id}>
+                <span className="label">
+                  {c.name} · {t('topology.mode')}
+                </span>
+                <select value={c.mode} onChange={(e) => void setMode(c.id, e.target.value)}>
+                  <option value="blocked-only">{t('topology.mode.blocked')}</option>
+                  <option value="ru-direct">{t('topology.mode.ru')}</option>
+                </select>
+              </label>
+            ))}
+          </div>
+        )}
+
+        <div className="stack tight">
+          {state.lists.map((l) => (
+            <label className="checkbox" key={l.key}>
+              <input
+                type="checkbox"
+                checked={l.enabled}
+                onChange={(e) => void toggleList(l.key, e.target.checked)}
+              />
+              <span>
+                {l.name}
+                <span className="muted small">
+                  {' · '}
+                  {l.target === 'proxy' ? t('routing.via_chain') : t('routing.direct')}
+                  {l.entries ? ` · ${l.entries}` : ''}
+                  {l.updated_at
+                    ? ` · ${new Date(l.updated_at).toLocaleDateString()}`
+                    : ` · ${t('routing.never')}`}
+                </span>
+                {l.error ? <span className="badge fail small">{t('routing.list_error')}</span> : null}
+              </span>
+            </label>
+          ))}
+        </div>
+
+        <p className="muted small">{t('routing.games_hint')}</p>
+        <p className="muted small">{t('routing.presets_hint')}</p>
+        {failOpenChain && <p className="warn small">{t('topology.fail_open_warn')}</p>}
+      </div>
 
       <div className="card">
         <h2>{t('routing.probe')}</h2>
@@ -67,64 +142,11 @@ export default function RoutingPage() {
         </form>
         {plan && (
           <p className={plan.action === 'proxy' ? 'warn' : 'ok'}>
-            <strong>{plan.query}</strong> → {plan.action === 'proxy' ? t('routing.via_chain') : t('routing.direct')}
+            <strong>{plan.query}</strong> →{' '}
+            {plan.action === 'proxy' ? t('routing.via_chain') : t('routing.direct')}
             <span className="muted"> · {plan.reason}</span>
           </p>
         )}
-      </div>
-
-      <div className="card">
-        <div className="row between">
-          <h2>{t('routing.lists')}</h2>
-          <button className="ghost small" disabled={busy} onClick={() => void refresh()}>
-            {t('routing.refresh')}
-          </button>
-        </div>
-        <table className="table">
-          <thead>
-            <tr>
-              <th>{t('routing.list_name')}</th>
-              <th>{t('routing.list_target')}</th>
-              <th>{t('routing.list_entries')}</th>
-              <th>{t('routing.list_updated')}</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {state.lists.map((l) => (
-              <tr key={l.key}>
-                <td>
-                  <div>{l.name}</div>
-                  <div className="muted small mono">{l.url}</div>
-                </td>
-                <td>
-                  <span className={`badge ${l.target === 'proxy' ? 'warning' : 'ok'}`}>
-                    {l.target === 'proxy' ? t('routing.via_chain') : t('routing.direct')}
-                  </span>
-                </td>
-                <td>{l.entries || '—'}</td>
-                <td className="small">
-                  {l.updated_at ? new Date(l.updated_at).toLocaleString() : t('routing.never')}
-                </td>
-                <td>
-                  {l.error ? <span className="badge fail">{t('routing.list_error')}</span> : null}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {state.lists.some((l) => l.error) && (
-          <div className="error">
-            {state.lists
-              .filter((l) => l.error)
-              .map((l) => (
-                <div key={l.key}>
-                  {l.key}: {l.error}
-                </div>
-              ))}
-          </div>
-        )}
-        <p className="muted small">{t('routing.lists_hint')}</p>
       </div>
 
       <div className="card">
@@ -174,22 +196,7 @@ export default function RoutingPage() {
         <AddRule onDone={load} onError={setError} />
       </div>
 
-      <div className="card">
-        <h2>{t('routing.modes')}</h2>
-        {state.chains.length === 0 ? (
-          <p className="muted">{t('routing.no_chains')}</p>
-        ) : (
-          state.chains.map((c) => (
-            <p key={c.id} className="small">
-              <strong>{c.name}</strong>: {c.mode === 'ru-direct' ? t('topology.mode.ru') : t('topology.mode.blocked')}
-              {' · '}
-              {c.on_failure === 'fail-open' ? t('topology.fail_open') : t('topology.fail_closed')}
-              {' · '}
-              <span className="muted">{t('routing.modes_hint')}</span>
-            </p>
-          ))
-        )}
-      </div>
+      <p className="muted small">{t('routing.lists_hint')}</p>
     </div>
   );
 }

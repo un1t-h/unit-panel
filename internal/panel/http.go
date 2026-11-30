@@ -79,6 +79,7 @@ func (p *Panel) handler() http.Handler {
 	mux.Handle("GET /api/topology", p.requireSession(http.HandlerFunc(p.handleTopology)))
 	mux.Handle("POST /api/chains", p.requireSession(http.HandlerFunc(p.handleChainCreate)))
 	mux.Handle("PATCH /api/chains/{id}", p.requireSession(http.HandlerFunc(p.handleChainUpdate)))
+	mux.Handle("PUT /api/chains/{id}", p.requireSession(http.HandlerFunc(p.handleChainUpdate)))
 	mux.Handle("DELETE /api/chains/{id}", p.requireSession(http.HandlerFunc(p.handleChainDelete)))
 
 	mux.Handle("GET /api/routing", p.requireSession(http.HandlerFunc(p.handleRoutingState)))
@@ -95,6 +96,7 @@ func (p *Panel) handler() http.Handler {
 	mux.Handle("GET /api/stats/top", p.requireSession(http.HandlerFunc(p.handleStatsTop)))
 	mux.Handle("GET /api/stats/status", p.requireSession(http.HandlerFunc(p.handleStatsStatus)))
 	mux.Handle("POST /api/lists/refresh", p.requireSession(http.HandlerFunc(p.handleListsRefresh)))
+	mux.Handle("PUT /api/lists/{key}", p.requireSession(http.HandlerFunc(p.handleListToggle)))
 
 	// Страница передачи конфигурации: без авторизации, доступ по одноразовому токену.
 	mux.HandleFunc("GET /s/{token}", p.handleSharePage)

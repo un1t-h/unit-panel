@@ -25,6 +25,8 @@ export default function TopologyPage() {
 
   useEffect(() => {
     void load();
+    const id = window.setInterval(() => void load(), 10000);
+    return () => window.clearInterval(id);
   }, [load]);
 
   const removeLink = async (id: number) => {
@@ -121,12 +123,12 @@ export default function TopologyPage() {
         ) : (
           <div className="stack">
             {data.chains.map((c) => (
-              <ChainRow key={c.id} chain={c} onChanged={load} onError={setError} />
+              <ChainRow key={c.id} chain={c} chains={data.chains} onChanged={load} onError={setError} />
             ))}
           </div>
         )}
         {data.links.length > 0 && (
-          <CreateChain links={data.links} onDone={load} onError={setError} />
+          <CreateChain links={data.links} chains={data.chains} onDone={load} onError={setError} />
         )}
       </div>
 
@@ -137,54 +139,79 @@ export default function TopologyPage() {
 
 function ChainRow({
   chain,
+  chains,
   onChanged,
   onError,
 }: {
   chain: ChainItem;
+  chains: ChainItem[];
   onChanged: () => Promise<void>;
   onError: (s: string) => void;
 }) {
-  const update = async (mode: string, onFailure: string) => {
+  const update = async (patch: Record<string, unknown>) => {
     try {
-      await api.put(`/api/chains/${chain.id}`, { mode, on_failure: onFailure });
+      await api.put(`/api/chains/${chain.id}`, {
+        mode: chain.mode,
+        on_failure: chain.on_failure,
+        backup_chain_id: chain.backup_chain_id ?? 0,
+        ...patch,
+      });
       await onChanged();
     } catch (e) {
       onError(errorText(e));
     }
   };
 
+  // Резервом может быть цепочка с тем же входным узлом и другим выходным.
+  const backupOptions = chains.filter(
+    (c) => c.id !== chain.id && c.entry_node_id === chain.entry_node_id && c.exit_node_id !== chain.exit_node_id,
+  );
+
   return (
     <div className="profile">
       <div className="row between">
         <div>
           <strong>{chain.name}</strong>
-          <div className="muted small">
-            {t('topology.chain_links', { n: chain.links.length })}
-          </div>
+          <div className="muted small">{t('topology.chain_links', { n: chain.links.length })}</div>
         </div>
-        <span className={`badge ${chain.on_failure === 'fail-open' ? 'warning' : 'ok'}`}>
-          {chain.on_failure}
-        </span>
+        <div className="row gap">
+          {chain.active && <span className="badge ok">{t('topology.active')}</span>}
+          <span className={`badge ${chain.on_failure === 'fail-open' ? 'warning' : 'ok'}`}>
+            {chain.on_failure}
+          </span>
+        </div>
       </div>
-      <div className="row gap">
+      <div className="row gap wrap">
         <label className="field inline-field">
           <span className="label">{t('topology.mode')}</span>
-          <select value={chain.mode} onChange={(e) => void update(e.target.value, chain.on_failure)}>
+          <select value={chain.mode} onChange={(e) => void update({ mode: e.target.value })}>
             <option value="blocked-only">{t('topology.mode.blocked')}</option>
             <option value="ru-direct">{t('topology.mode.ru')}</option>
           </select>
         </label>
         <label className="field inline-field">
           <span className="label">{t('topology.on_failure')}</span>
-          <select
-            value={chain.on_failure}
-            onChange={(e) => void update(chain.mode, e.target.value)}
-          >
+          <select value={chain.on_failure} onChange={(e) => void update({ on_failure: e.target.value })}>
             <option value="fail-closed">{t('topology.fail_closed')}</option>
             <option value="fail-open">{t('topology.fail_open')}</option>
           </select>
         </label>
+        <label className="field inline-field">
+          <span className="label">{t('topology.backup')}</span>
+          <select
+            value={chain.backup_chain_id ?? 0}
+            onChange={(e) => void update({ backup_chain_id: Number(e.target.value) })}
+          >
+            <option value={0}>{t('topology.backup.none')}</option>
+            {backupOptions.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
+      {chain.backup_chain_id ? <p className="muted small">{t('topology.backup_hint')}</p> : null}
       {chain.on_failure === 'fail-open' && <p className="warn small">{t('topology.fail_open_warn')}</p>}
     </div>
   );
@@ -298,10 +325,12 @@ function CreateLink({
 
 function CreateChain({
   links,
+  chains,
   onDone,
   onError,
 }: {
   links: LinkItem[];
+  chains: ChainItem[];
   onDone: () => Promise<void>;
   onError: (s: string) => void;
 }) {
@@ -309,6 +338,12 @@ function CreateChain({
   const [linkID, setLinkID] = useState<number>(links[0]?.id ?? 0);
   const [mode, setMode] = useState<'blocked-only' | 'ru-direct'>('blocked-only');
   const [onFailure, setOnFailure] = useState<'fail-closed' | 'fail-open'>('fail-closed');
+  const [backupID, setBackupID] = useState(0);
+
+  const link = links.find((l) => l.id === linkID);
+  const backupOptions = chains.filter(
+    (c) => link && c.entry_node_id === link.entry_node_id && c.exit_node_id !== link.exit_node_id,
+  );
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -322,6 +357,7 @@ function CreateChain({
         link_ids: [link.id],
         mode,
         on_failure: onFailure,
+        backup_chain_id: backupID,
       });
       setName('');
       await onDone();
@@ -363,6 +399,19 @@ function CreateChain({
           <option value="fail-open">{t('topology.fail_open')}</option>
         </select>
       </label>
+      {backupOptions.length > 0 && (
+        <label className="field inline-field">
+          <span className="label">{t('topology.backup')}</span>
+          <select value={backupID} onChange={(e) => setBackupID(Number(e.target.value))}>
+            <option value={0}>{t('topology.backup.none')}</option>
+            {backupOptions.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <button className="primary" type="submit" disabled={!name}>
         {t('topology.add_chain')}
       </button>
