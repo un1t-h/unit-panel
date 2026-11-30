@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -171,7 +172,7 @@ func (p *Panel) ClientConfig(ctx context.Context, profileID int64) (string, *sto
 		MTU:          svc.MTU,
 		ServerPublic: serverPub,
 		PresharedKey: psk,
-		Endpoint:     publicEndpoint(node.Address, svc.Port),
+		Endpoint:     publicEndpoint(p.clientHost(node), svc.Port),
 		Keepalive:    25,
 		Obfuscation:  obf,
 	}
@@ -196,6 +197,26 @@ func (p *Panel) QRSVG(content string, size int) (string, error) {
 		return "", err
 	}
 	return q.ToSmallString(false), nil
+}
+
+// clientHost — адрес, который попадает в конфиг клиента.
+//
+// Клиенты подключаются из интернета, поэтому локальный адрес узла не подходит:
+// берём явно заданный адрес узла, иначе (для узла с панелью) публичный адрес панели.
+func (p *Panel) clientHost(node *store.Node) string {
+	if host := strings.TrimSpace(node.PublicAddress); host != "" {
+		return host
+	}
+	if isExternalAddress(node.Address) {
+		return node.Address
+	}
+	if p.cfg.PublicAddr != "" {
+		if host, _, err := net.SplitHostPort(p.cfg.PublicAddr); err == nil {
+			return host
+		}
+		return p.cfg.PublicAddr
+	}
+	return node.Address
 }
 
 // publicEndpoint собирает адрес подключения.

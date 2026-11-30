@@ -97,6 +97,8 @@ function NodeCard({ node, onChanged }: { node: NodeItem; onChanged: () => void }
   const [refreshing, setRefreshing] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
+  const [clientHost, setClientHost] = useState(node.public_address ?? '');
+  const [savingHost, setSavingHost] = useState(false);
 
   const res = node.resources ?? {};
 
@@ -212,7 +214,44 @@ function NodeCard({ node, onChanged }: { node: NodeItem; onChanged: () => void }
           <dt>{t('nodes.last_seen')}</dt>
           <dd>{node.last_seen_at ? new Date(node.last_seen_at).toLocaleString() : '—'}</dd>
         </div>
+        <div>
+          <dt>{t('nodes.client_host')}</dt>
+          <dd className="mono">
+            {node.client_host}
+            {!node.public_address && <span className="muted small"> · {t('nodes.client_host.auto')}</span>}
+          </dd>
+        </div>
       </dl>
+
+      <div className="row gap end wrap">
+        <label className="field inline-field grow">
+          <span className="label">{t('nodes.client_host')}</span>
+          <input
+            value={clientHost}
+            onChange={(e) => setClientHost(e.target.value)}
+            placeholder={node.client_host}
+          />
+        </label>
+        <button
+          className="ghost small"
+          disabled={savingHost || clientHost === (node.public_address ?? '')}
+          onClick={async () => {
+            setSavingHost(true);
+            setError('');
+            try {
+              await api.patch(`/api/nodes/${node.id}`, { public_address: clientHost });
+              onChanged();
+            } catch (e) {
+              setError(errorText(e));
+            } finally {
+              setSavingHost(false);
+            }
+          }}
+        >
+          {savingHost ? t('app.loading') : t('nodes.client_host.save')}
+        </button>
+      </div>
+      <p className="muted small">{t('nodes.client_host.hint')}</p>
 
       {node.status_message && <p className="muted small">{node.status_message}</p>}
       {error && <p className="error">{error}</p>}

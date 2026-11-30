@@ -326,6 +326,13 @@ var migrations = []migration{
 		},
 	},
 	{
+		version: 8,
+		name:    "node public address",
+		stmts: []string{
+			`ALTER TABLE node ADD COLUMN public_address TEXT NOT NULL DEFAULT ''`,
+		},
+	},
+	{
 		version: 7,
 		name:    "chain failover",
 		stmts: []string{

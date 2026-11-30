@@ -19,6 +19,8 @@ type nodeView struct {
 	ID            int64           `json:"id"`
 	Name          string          `json:"name"`
 	Address       string          `json:"address"`
+	PublicAddress string          `json:"public_address"`
+	ClientHost    string          `json:"client_host"`
 	SSHPort       int             `json:"ssh_port"`
 	SSHUser       string          `json:"ssh_user"`
 	SSHAuth       string          `json:"ssh_auth"`
@@ -45,6 +47,8 @@ func (p *Panel) nodeToView(n store.Node) nodeView {
 		ID:            n.ID,
 		Name:          n.Name,
 		Address:       n.Address,
+		PublicAddress: n.PublicAddress,
+		ClientHost:    p.clientHost(&n),
 		SSHPort:       n.SSHPort,
 		SSHUser:       n.SSHUser,
 		SSHAuth:       n.SSHAuth,
@@ -333,9 +337,10 @@ func (p *Panel) handleNodeUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Address string `json:"address"`
-		SSHPort int    `json:"ssh_port"`
-		SSHUser string `json:"ssh_user"`
+		Address       *string `json:"address"`
+		PublicAddress *string `json:"public_address"`
+		SSHPort       int     `json:"ssh_port"`
+		SSHUser       string  `json:"ssh_user"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", "некорректный запрос")
@@ -346,8 +351,9 @@ func (p *Panel) handleNodeUpdate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "узел не найден")
 		return
 	}
-	if req.Address == "" {
-		req.Address = node.Address
+	address := node.Address
+	if req.Address != nil && strings.TrimSpace(*req.Address) != "" {
+		address = strings.TrimSpace(*req.Address)
 	}
 	if req.SSHPort == 0 {
 		req.SSHPort = node.SSHPort
@@ -355,11 +361,17 @@ func (p *Panel) handleNodeUpdate(w http.ResponseWriter, r *http.Request) {
 	if req.SSHUser == "" {
 		req.SSHUser = node.SSHUser
 	}
-	if err := p.st.UpdateNodeSSH(r.Context(), id, req.Address, req.SSHPort, req.SSHUser); err != nil {
+	if err := p.st.UpdateNodeSSH(r.Context(), id, address, req.SSHPort, req.SSHUser); err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "не удалось сохранить узел")
 		return
 	}
-	p.audit(r, "node.update", node.Name, "ok", req.Address)
+	if req.PublicAddress != nil {
+		if err := p.st.SetNodePublicAddress(r.Context(), id, *req.PublicAddress); err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal", "не удалось сохранить адрес для клиентов")
+			return
+		}
+	}
+	p.audit(r, "node.update", node.Name, "ok", address)
 	updated, _ := p.st.Node(r.Context(), id)
 	writeJSON(w, http.StatusOK, map[string]any{"node": p.nodeToView(*updated)})
 }

@@ -27,9 +27,12 @@ const (
 
 // Node — узел инфраструктуры.
 type Node struct {
-	ID                 int64
-	Name               string
-	Address            string
+	ID      int64
+	Name    string
+	Address string
+	// PublicAddress — адрес, который попадает в конфиг клиентов (внешний IP или
+	// имя). Пусто — берётся Address, а для узла с панелью — публичный адрес панели.
+	PublicAddress      string
 	SSHPort            int
 	SSHUser            string
 	SSHAuth            string // password | key
@@ -54,8 +57,10 @@ type Node struct {
 
 // NodeInput — данные для создания узла.
 type NodeInput struct {
-	Name               string
-	Address            string
+	Name    string
+	Address string
+	// PublicAddress — адрес для конфига клиентов (внешний IP или имя).
+	PublicAddress      string
 	SSHPort            int
 	SSHUser            string
 	SSHAuth            string
@@ -87,11 +92,11 @@ func (s *Store) CreateNode(ctx context.Context, in NodeInput) (*Node, error) {
 	}
 	ts := now()
 	res, err := s.db.ExecContext(ctx, `INSERT INTO node
-		(name, address, ssh_port, ssh_user, ssh_auth, ssh_secret, ssh_host_fingerprint,
+		(name, address, public_address, ssh_port, ssh_user, ssh_auth, ssh_secret, ssh_host_fingerprint,
 		 roles, status, created_at, updated_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		in.Name, in.Address, in.SSHPort, in.SSHUser, in.SSHAuth, in.SSHSecret,
-		in.SSHHostFingerprint, string(roles), NodePending, ts, ts)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		in.Name, in.Address, strings.TrimSpace(in.PublicAddress), in.SSHPort, in.SSHUser, in.SSHAuth,
+		in.SSHSecret, in.SSHHostFingerprint, string(roles), NodePending, ts, ts)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return nil, ErrDuplicate
@@ -138,7 +143,7 @@ func (s *Store) Nodes(ctx context.Context) ([]Node, error) {
 const nodeColumns = `SELECT id, name, address, ssh_port, ssh_user, ssh_auth,
 	COALESCE(ssh_secret, X''), ssh_host_fingerprint, roles, status, status_message, agent_version,
 	protocol_version, os_name, arch, kernel, docker_version, COALESCE(resources, '{}'), cert_serial, cert_not_after,
-	last_seen_at, created_at, updated_at FROM node`
+	last_seen_at, created_at, updated_at, COALESCE(public_address, '') FROM node`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -151,7 +156,7 @@ func scanNode(row rowScanner) (*Node, error) {
 	err := row.Scan(&n.ID, &n.Name, &n.Address, &n.SSHPort, &n.SSHUser, &n.SSHAuth, &n.SSHSecret,
 		&n.SSHHostFingerprint, &roles, &n.Status, &n.StatusMessage, &n.AgentVersion, &n.ProtocolVersion,
 		&n.OSName, &n.Arch, &n.Kernel, &n.DockerVersion, &resources, &n.CertSerial, &n.CertNotAfter,
-		&n.LastSeenAt, &n.CreatedAt, &n.UpdatedAt)
+		&n.LastSeenAt, &n.CreatedAt, &n.UpdatedAt, &n.PublicAddress)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -215,6 +220,13 @@ func (s *Store) UpdateNodeHello(ctx context.Context, id int64, h NodeHello) erro
 func (s *Store) TouchNode(ctx context.Context, id int64) error {
 	ts := now()
 	_, err := s.db.ExecContext(ctx, `UPDATE node SET last_seen_at = ?, updated_at = ? WHERE id = ?`, ts, ts, id)
+	return err
+}
+
+// SetNodePublicAddress сохраняет адрес, который попадает в конфиг клиентов.
+func (s *Store) SetNodePublicAddress(ctx context.Context, id int64, address string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE node SET public_address = ?, updated_at = ? WHERE id = ?`,
+		strings.TrimSpace(address), now(), id)
 	return err
 }
 
