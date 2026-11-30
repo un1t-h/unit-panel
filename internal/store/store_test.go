@@ -18,6 +18,15 @@ func newStore(t *testing.T) *Store {
 	return st
 }
 
+// Миграции обязаны идти по возрастанию: от порядка зависит результат.
+func TestMigrationsOrdered(t *testing.T) {
+	for i, m := range migrations {
+		if m.version != i+1 {
+			t.Fatalf("миграция #%d имеет версию %d, ожидалась %d", i, m.version, i+1)
+		}
+	}
+}
+
 func TestMigrations(t *testing.T) {
 	st := newStore(t)
 	v, err := st.MigrateVersion(context.Background())
