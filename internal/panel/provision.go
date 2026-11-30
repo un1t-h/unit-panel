@@ -487,9 +487,13 @@ docker version --format '{{.Server.Version}}'
 }
 
 // agentURLFor определяет адрес панели для агента узла.
+//
+// Публичный адрес используется только для узлов вне локальной сети: внутри
+// сети агент идёт по адресу публикации портов. Иначе домашний узел упёрся бы
+// в отсутствие hairpin-NAT на роутере.
 func (p *Panel) agentURLFor(nodeAddress string) string {
 	host, port := "", ""
-	if p.cfg.PublicAddr != "" {
+	if p.cfg.PublicAddr != "" && isExternalAddress(nodeAddress) {
 		if h, pp, err := net.SplitHostPort(p.cfg.PublicAddr); err == nil {
 			host, port = h, pp
 		} else {
@@ -510,6 +514,19 @@ func (p *Panel) agentURLFor(nodeAddress string) string {
 		}
 	}
 	return "https://" + net.JoinHostPort(host, port)
+}
+
+// isExternalAddress сообщает, что узел находится вне локальной сети панели.
+// Имя хоста считаем внешним: его разрешение может дать публичный адрес.
+func isExternalAddress(address string) bool {
+	ip := net.ParseIP(strings.Trim(address, "[]"))
+	if ip == nil {
+		return true
+	}
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
+	}
+	return !(ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast())
 }
 
 // publishedHost возвращает хост, по которому панель доступна извне контейнера.
