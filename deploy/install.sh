@@ -193,11 +193,11 @@ prepare_image() {
     return
   fi
   if [[ "$IMAGE" == vpnpanel:* && -f "$SRC_DIR/Dockerfile" && -f "$SRC_DIR/go.mod" ]]; then
-    log "Собираю образ $IMAGE из исходников (первый раз 2–4 минуты)"
+    log "Собираю образ $IMAGE из исходников (первый раз 2–5 минут, скачиваются базовые образы)"
     docker build -t "$IMAGE" \
       --label "vpnpanel.commit=$commit" \
-      --build-arg "COMMIT=$commit" "$SRC_DIR" >/dev/null 2>&1 \
-      || die "не удалось собрать образ. Проверьте: docker build -t $IMAGE $SRC_DIR"
+      --build-arg "COMMIT=$commit" "$SRC_DIR" \
+      || die "не удалось собрать образ. Проверьте вручную: cd $SRC_DIR && docker build -t $IMAGE ."
     IMAGE_PRESENT=1
     return
   fi
