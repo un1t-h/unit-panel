@@ -386,6 +386,61 @@ func (p *Panel) handleNodeStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleNodeLogs отдаёт логи контейнера через агент.
+// handleNodeRefresh опрашивает агент и сохраняет свежие данные узла.
+// В отличие от GET /api/nodes/{id}/status это не только чтение: ответ агента
+// обновляет карточку узла (ОС, версии, ресурсы, время связи).
+func (p *Panel) handleNodeRefresh(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_id", "некорректный идентификатор узла")
+		return
+	}
+	n, err := p.st.Node(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "узел не найден")
+		return
+	}
+	if !p.hub.online(id) {
+		writeErr(w, http.StatusServiceUnavailable, "offline", "узел не на связи: агент не подключён")
+		return
+	}
+	res, err := p.hub.call(r.Context(), id, protocol.CmdStatus, nil, 15*time.Second)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "agent_error", "агент не ответил: "+err.Error())
+		return
+	}
+	var data protocol.StatusData
+	if err := json.Unmarshal(res.Data, &data); err != nil {
+		writeErr(w, http.StatusBadGateway, "agent_error", "некорректный ответ агента")
+		return
+	}
+	raw, err := json.Marshal(data.Resources)
+	if err != nil {
+		raw = json.RawMessage(`{}`)
+	}
+	if err := p.st.UpdateNodeHello(r.Context(), id, store.NodeHello{
+		AgentVersion:    data.AgentVersion,
+		ProtocolVersion: n.ProtocolVersion,
+		OSName:          data.OS,
+		Arch:            data.Arch,
+		Kernel:          data.Kernel,
+		DockerVersion:   data.DockerVersion,
+		Resources:       raw,
+	}); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "не удалось сохранить данные узла")
+		return
+	}
+	if n, err = p.st.Node(r.Context(), id); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "не удалось прочитать узел")
+		return
+	}
+	p.audit(r, "node.refresh", n.Name, "ok", "")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"node":       p.nodeToView(*n),
+		"checked_at": time.Now().Unix(),
+	})
+}
+
 func (p *Panel) handleNodeLogs(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {

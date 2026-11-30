@@ -8,7 +8,6 @@ export default function Nodes(_props: Props) {
   const [nodes, setNodes] = useState<NodeItem[]>([]);
   const [error, setError] = useState('');
   const [wizard, setWizard] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -19,15 +18,6 @@ export default function Nodes(_props: Props) {
       setError(errorText(e));
     }
   }, []);
-
-  const refresh = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      await load();
-    } finally {
-      setRefreshing(false);
-    }
-  }, [load]);
 
   useEffect(() => {
     void load();
@@ -51,14 +41,9 @@ export default function Nodes(_props: Props) {
     <div className="stack">
       <div className="row between">
         <h1>{t('nodes.title')}</h1>
-        <div className="row">
-          <button className="ghost" disabled={refreshing} onClick={() => void refresh()}>
-            {refreshing ? t('app.refreshing') : t('app.refresh')}
-          </button>
-          <button className="primary" onClick={() => setWizard(true)}>
-            {t('nodes.add')}
-          </button>
-        </div>
+        <button className="primary" onClick={() => setWizard(true)}>
+          {t('nodes.add')}
+        </button>
       </div>
 
       {error && <p className="error">{error}</p>}
@@ -109,8 +94,36 @@ function NodeCard({ node, onChanged }: { node: NodeItem; onChanged: () => void }
   const [logs, setLogs] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [confirm, setConfirm] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [checkedAt, setCheckedAt] = useState<number | null>(null);
 
   const res = node.resources ?? {};
+
+  // Секундомер, пока идёт запрос: видно, что обновление действительно выполняется.
+  useEffect(() => {
+    if (!refreshing) {
+      setElapsed(0);
+      return;
+    }
+    const started = Date.now();
+    const id = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 250);
+    return () => window.clearInterval(id);
+  }, [refreshing]);
+
+  const refreshNode = async () => {
+    setRefreshing(true);
+    setError('');
+    try {
+      const out = await api.post<{ node: NodeItem; checked_at: number }>(`/api/nodes/${node.id}/refresh`);
+      setCheckedAt(out.checked_at);
+      onChanged();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const showLogs = async () => {
     setBusy(true);
@@ -149,7 +162,17 @@ function NodeCard({ node, onChanged }: { node: NodeItem; onChanged: () => void }
             {node.address}:{node.ssh_port}
           </p>
         </div>
-        {statusBadge(node)}
+        <div className="row gap">
+          {checkedAt !== null && (
+            <span className="muted small">
+              {t('nodes.refreshed_at', { time: new Date(checkedAt * 1000).toLocaleTimeString() })}
+            </span>
+          )}
+          <button className="ghost small" disabled={refreshing} onClick={() => void refreshNode()}>
+            {refreshing ? `${t('nodes.refreshing')} ${elapsed} с` : t('nodes.refresh')}
+          </button>
+          {statusBadge(node)}
+        </div>
       </div>
 
       <dl className="grid compact">
