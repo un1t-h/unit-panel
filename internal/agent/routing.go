@@ -175,6 +175,13 @@ func renderRouting(cfg *routingConf) string {
 			fmt.Fprintf(&b, "    iifname %q return\n", cfg.TTIface)
 		} else {
 			b.WriteString("    oifname \"lo\" return\n")
+			// Ответы панели не помечаем: иначе они уйдут в туннель и внешние
+			// соединения к панели оборвутся (асимметричная маршрутизация).
+			for _, port := range cfg.LocalPorts {
+				if port = strings.TrimSpace(port); port != "" {
+					fmt.Fprintf(&b, "    tcp sport %s return\n", port)
+				}
+			}
 		}
 		b.WriteString("    ip daddr @proxy4 meta mark set " + mark + " return\n")
 		b.WriteString("    ip daddr @dyn_proxy4 meta mark set " + mark + " return\n")
