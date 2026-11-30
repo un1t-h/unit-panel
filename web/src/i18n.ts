@@ -3,6 +3,8 @@
 const ru = {
   'app.name': 'VPN Panel',
   'app.loading': 'Загрузка…',
+  'app.refresh': 'Обновить',
+  'app.refreshing': 'Обновляю…',
   'app.retry': 'Повторить',
   'app.cancel': 'Отмена',
   'app.save': 'Сохранить',

@@ -8,6 +8,7 @@ export default function Nodes(_props: Props) {
   const [nodes, setNodes] = useState<NodeItem[]>([]);
   const [error, setError] = useState('');
   const [wizard, setWizard] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -18,6 +19,15 @@ export default function Nodes(_props: Props) {
       setError(errorText(e));
     }
   }, []);
+
+  const refresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await load();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [load]);
 
   useEffect(() => {
     void load();
@@ -41,9 +51,14 @@ export default function Nodes(_props: Props) {
     <div className="stack">
       <div className="row between">
         <h1>{t('nodes.title')}</h1>
-        <button className="primary" onClick={() => setWizard(true)}>
-          {t('nodes.add')}
-        </button>
+        <div className="row">
+          <button className="ghost" disabled={refreshing} onClick={() => void refresh()}>
+            {refreshing ? t('app.refreshing') : t('app.refresh')}
+          </button>
+          <button className="primary" onClick={() => setWizard(true)}>
+            {t('nodes.add')}
+          </button>
+        </div>
       </div>
 
       {error && <p className="error">{error}</p>}
