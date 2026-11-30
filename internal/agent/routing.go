@@ -120,8 +120,10 @@ func (a *Agent) applyRouting(ctx context.Context, cfg *routingConf) error {
 	return nil
 }
 
-// localRulePref — приоритет правила-исключения: раньше правил туннеля (30799+).
-const localRulePref = 30798
+// localRulePref — приоритет правила-исключения. Обязан быть раньше и правила
+// метки (fwmark → таблица туннеля), и общего «from all lookup 880»: клиент
+// TrustTunnel добавляет свои правила в диапазоне 30797–30801.
+const localRulePref = 30700
 
 // setLocalPortExemptions добавляет (или снимает) правила, по которым ответы панели
 // идут по основной таблице маршрутов, а не в туннель.
@@ -136,7 +138,12 @@ func (a *Agent) setLocalPortExemptions(ctx context.Context, cfg *routingConf, ad
 			continue
 		}
 		seen[port] = true
-		_, _ = a.exec(ctx, "ip", "rule", "del", "sport", port, "lookup", "main")
+		// Удаляем все прежние копии правила: они могли остаться с другим приоритетом.
+		for i := 0; i < 4; i++ {
+			if _, err := a.exec(ctx, "ip", "rule", "del", "sport", port, "lookup", "main"); err != nil {
+				break
+			}
+		}
 		if !add {
 			continue
 		}
