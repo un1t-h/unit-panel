@@ -27,6 +27,9 @@ type routingDocJSON struct {
 	TLDs         []string               `json:"tld_direct"`
 	Lists        []store.ListSourceMeta `json:"lists"`
 	Rules        []ruleJSON             `json:"rules"`
+	// LocalPorts — порты панели на этом узле: их ответы не должны уходить в туннель,
+	// иначе внешние соединения к панели ломаются (асимметричная маршрутизация).
+	LocalPorts []string `json:"local_ports"`
 }
 
 type ruleJSON struct {
@@ -93,10 +96,22 @@ func (p *Panel) buildRoutingDoc(ctx context.Context, node *store.Node) (*routing
 		TTTable:      880,
 		Mark:         1,
 		EndpointAddr: endpoint,
+		LocalPorts:   p.localServePorts(),
 		TLDs:         []string{".ru", ".рф", ".su"},
 		Lists:        lists,
 		Rules:        ruleOut,
 	}, nil
+}
+
+// localServePorts возвращает порты, которые слушает сама панель на этом узле.
+func (p *Panel) localServePorts() []string {
+	out := make([]string, 0, 2)
+	for _, addr := range []string{p.cfg.Listen, p.cfg.AgentListen} {
+		if _, port, err := net.SplitHostPort(addr); err == nil && port != "" {
+			out = append(out, port)
+		}
+	}
+	return out
 }
 
 // activeChainFor выбирает цепочку входного узла: после переключения на резерв —

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -24,6 +25,8 @@ type routingConf struct {
 	TLDs         []string    `json:"tld_direct"`
 	Lists        []listRef   `json:"lists"`
 	Rules        []ruleEntry `json:"rules"`
+	// LocalPorts — порты панели: их ответы идут напрямую, мимо туннеля.
+	LocalPorts []string `json:"local_ports"`
 }
 
 // listRef — ссылка на список, который агент скачивает у панели.
@@ -53,6 +56,7 @@ func (a *Agent) applyRouting(ctx context.Context, cfg *routingConf) error {
 		a.stopHealth()
 		_ = a.nftRun(ctx, "delete table inet "+nftTable+"\n")
 		_, _ = a.exec(ctx, "ip", "rule", "del", "fwmark", "0x1", "lookup", "880")
+		a.setLocalPortExemptions(ctx, a.cfgRouting, false)
 		return nil
 	}
 	if cfg.Mark == 0 {
@@ -105,10 +109,42 @@ func (a *Agent) applyRouting(ctx context.Context, cfg *routingConf) error {
 		a.log.Warn("не удалось добавить ip rule", "error", err, "output", out)
 	}
 
+	// Клиент TrustTunnel в режиме TUN заводит всё в туннель («from all lookup 880»).
+	// Ответы панели при этом уходят в туннель, и внешние соединения к ней рвутся —
+	// поэтому порты панели принудительно отправляем в основную таблицу.
+	a.setLocalPortExemptions(ctx, cfg, true)
+
 	a.setEngine(buildEngine(cfg, directDomains, proxyDomains), cfg)
 	a.startDNS(ctx, cfg)
 	a.startHealth(ctx, cfg)
 	return nil
+}
+
+// localRulePref — приоритет правила-исключения: раньше правил туннеля (30799+).
+const localRulePref = 30798
+
+// setLocalPortExemptions добавляет (или снимает) правила, по которым ответы панели
+// идут по основной таблице маршрутов, а не в туннель.
+func (a *Agent) setLocalPortExemptions(ctx context.Context, cfg *routingConf, add bool) {
+	if cfg == nil {
+		return
+	}
+	seen := map[string]bool{}
+	for _, port := range cfg.LocalPorts {
+		port = strings.TrimSpace(port)
+		if port == "" || seen[port] {
+			continue
+		}
+		seen[port] = true
+		_, _ = a.exec(ctx, "ip", "rule", "del", "sport", port, "lookup", "main")
+		if !add {
+			continue
+		}
+		if out, err := a.exec(ctx, "ip", "rule", "add", "sport", port, "lookup", "main",
+			"pref", strconv.Itoa(localRulePref)); err != nil {
+			a.log.Warn("не удалось исключить порт панели из туннеля", "port", port, "error", err, "output", out)
+		}
+	}
 }
 
 // renderRouting собирает полный текст правил nftables.
