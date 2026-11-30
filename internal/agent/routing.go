@@ -170,18 +170,24 @@ func renderRouting(cfg *routingConf) string {
 	writeMarkChain := func(name, hook string) {
 		fmt.Fprintf(&b, "  chain %s {\n", name)
 		fmt.Fprintf(&b, "    type filter hook %s priority mangle; policy accept;\n", hook)
+		// Порты панели обрабатываем первыми. Ответ наследует метку запроса
+		// через conntrack, а с меткой пакет уйдёт в туннель — внешнее соединение
+		// к панели оборвётся. Поэтому снимаем метку до её проверки.
+		for _, port := range cfg.LocalPorts {
+			port = strings.TrimSpace(port)
+			if port == "" {
+				continue
+			}
+			fmt.Fprintf(&b, "    tcp sport %s meta mark set 0 return\n", port)
+			if hook == "prerouting" {
+				fmt.Fprintf(&b, "    tcp dport %s return\n", port)
+			}
+		}
 		b.WriteString("    meta mark " + mark + " return\n")
 		if hook == "prerouting" {
 			fmt.Fprintf(&b, "    iifname %q return\n", cfg.TTIface)
 		} else {
 			b.WriteString("    oifname \"lo\" return\n")
-			// Ответы панели не помечаем: иначе они уйдут в туннель и внешние
-			// соединения к панели оборвутся (асимметричная маршрутизация).
-			for _, port := range cfg.LocalPorts {
-				if port = strings.TrimSpace(port); port != "" {
-					fmt.Fprintf(&b, "    tcp sport %s return\n", port)
-				}
-			}
 		}
 		b.WriteString("    ip daddr @proxy4 meta mark set " + mark + " return\n")
 		b.WriteString("    ip daddr @dyn_proxy4 meta mark set " + mark + " return\n")
