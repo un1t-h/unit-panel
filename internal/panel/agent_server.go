@@ -453,6 +453,23 @@ func (p *Panel) onAgentConnected(r *http.Request, nodeID int64) {
 	ctx := r.Context()
 	_ = p.st.UpdateNodeStatus(ctx, nodeID, "online", "")
 	_ = p.st.AddEvent(ctx, "node.online", "info", "Узел подключился", fmt.Sprintf("node_id=%d", nodeID))
+	// После перезагрузки узла контейнеры поднимаются раньше агента: маршрутизацию
+	// (правила nftables и исключения портов панели) нужно применить заново.
+	p.applyMu.Lock()
+	last := p.appliedAt[nodeID]
+	p.appliedAt[nodeID] = time.Now()
+	p.applyMu.Unlock()
+	// Не чаще раза в 5 минут: переподключения узла не должны плодить ревизии.
+	if time.Since(last) < 5*time.Minute {
+		return
+	}
+	go func() {
+		applyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if _, err := p.ApplyNode(applyCtx, nodeID); err != nil {
+			p.log.Warn("узел не применил конфигурацию при подключении", "node", nodeID, "error", err)
+		}
+	}()
 }
 
 func (p *Panel) onAgentDisconnected(nodeID int64) {

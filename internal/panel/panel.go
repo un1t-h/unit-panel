@@ -61,6 +61,8 @@ type Panel struct {
 	agentCertSANs string
 	jobs          *jobRunner
 	fo            *failoverMonitor
+	applyMu       sync.Mutex
+	appliedAt     map[int64]time.Time
 }
 
 // New создаёт панель: открывает базу, готовит мастер-ключ и TLS.
@@ -112,6 +114,7 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (*Panel, erro
 		agentListen: cfg.AgentListen,
 		jobs:        newJobRunner(log),
 		fo:          newFailoverMonitor(),
+		appliedAt:   map[int64]time.Time{},
 	}
 	p.hub = newHub(p)
 	return p, nil
