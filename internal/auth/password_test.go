@@ -57,7 +57,8 @@ func TestCheckPasswordPolicy(t *testing.T) {
 		user string
 		ok   bool
 	}{
-		{"Короткий1", "admin", false},
+		{"Коротк1", "admin", false},
+		{"Восемь1а", "admin", true},
 		{"беззаглавных1букв", "admin", false},
 		{"ПАРОЛЬБЕЗНИЖНЕГО1РЕГИСТРА", "admin", false},
 		{"ПарольБезЦифрыВсеСтрочные", "admin", false},

@@ -59,11 +59,11 @@ type PasswordPolicyError struct {
 
 func (e *PasswordPolicyError) Error() string { return e.Reason }
 
-// CheckPasswordPolicy требует не менее 12 символов, буквы в обоих регистрах и цифру.
+// CheckPasswordPolicy требует не менее 8 символов, буквы в обоих регистрах и цифру.
 // Простые и очевидные пароли отклоняются отдельно.
 func CheckPasswordPolicy(password, username string) error {
-	if len([]rune(password)) < 12 {
-		return &PasswordPolicyError{"пароль короче 12 символов"}
+	if len([]rune(password)) < 8 {
+		return &PasswordPolicyError{"пароль короче 8 символов"}
 	}
 	if len(password) > 512 {
 		return &PasswordPolicyError{"пароль слишком длинный"}

@@ -23,7 +23,7 @@ const ru = {
   'setup.token': 'Код настройки',
   'setup.username': 'Имя администратора',
   'setup.password': 'Пароль',
-  'setup.password_hint': 'Не короче 12 символов, строчные и заглавные буквы, цифра',
+  'setup.password_hint': 'Не короче 8 символов, строчные и заглавные буквы, цифра',
   'setup.password_repeat': 'Пароль ещё раз',
   'setup.next': 'Продолжить',
   'setup.mismatch': 'Пароли не совпадают',
