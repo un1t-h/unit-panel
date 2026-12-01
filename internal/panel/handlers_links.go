@@ -239,7 +239,7 @@ func (p *Panel) handleTopology(w http.ResponseWriter, r *http.Request) {
 		if linkID == 0 {
 			continue
 		}
-		online := prof.LastHandshake > 0 && now-prof.LastHandshake < 180
+		online := prof.LastHandshake > 0 && now-prof.LastHandshake < 150
 		clientProfiles = append(clientProfiles, map[string]any{
 			"profile_id": prof.ProfileID, "client_id": prof.ClientID,
 			"client_name": prof.ClientName, "label": prof.Label,
