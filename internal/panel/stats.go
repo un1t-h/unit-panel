@@ -100,8 +100,26 @@ func (p *Panel) statsRollup(ctx context.Context) {
 	}
 }
 
+// statsBackfill один раз пересчитывает часы/сутки за последние 7 дней
+// (столько хранятся минуты). Нужен после исправления rollup: старые часовые
+// корзины были затёрты частичными окнами и сами не восстановятся.
+func (p *Panel) statsBackfill(ctx context.Context) {
+	if v, ok, _ := p.st.Setting(ctx, "stats.rollup_v2"); ok && v == "done" {
+		return
+	}
+	now := time.Now()
+	if err := p.st.RollupTraffic(ctx, now.Add(-minuteRetention).Unix(), now.Unix()); err != nil {
+		p.log.Warn("не удалось пересчитать старую статистику", "error", err)
+		return
+	}
+	_ = p.st.SetSetting(ctx, "stats.rollup_v2", "done")
+	_ = p.st.SetSetting(ctx, "stats.rollup_v2_at", now.UTC().Format(time.RFC3339))
+	p.log.Info("старая статистика пересчитана", "since", now.Add(-minuteRetention).UTC().Format(time.RFC3339))
+}
+
 // statsLoop собирает трафик клиентов каждую минуту и сворачивает раз в 10 минут.
 func (p *Panel) statsLoop2(ctx context.Context) {
+	p.statsBackfill(ctx)
 	collect := time.NewTicker(time.Minute)
 	rollup := time.NewTicker(10 * time.Minute)
 	defer collect.Stop()
