@@ -218,6 +218,8 @@ const ru = {
   'clients.profile.unnamed': 'Профиль',
   'clients.revoked': 'отозван',
   'clients.config': 'Конфигурация',
+  'clients.rename': 'Имя',
+  'clients.rename_prompt': 'Название профиля',
   'clients.link': 'Ссылка',
   'clients.revoke': 'Отозвать',
   'clients.revoke_confirm': 'Отозвать профиль клиента «{name}»? Это необратимо, профиль придётся создавать заново.',

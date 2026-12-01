@@ -55,6 +55,17 @@ export default function Clients() {
     }
   };
 
+  const renameProfile = async (profile: ProfileItem) => {
+    const label = window.prompt(t('clients.rename_prompt'), profile.label ?? '');
+    if (label === null) return;
+    try {
+      await api.patch(`/api/profiles/${profile.id}`, { label });
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
   const toggle = async (c: ClientItem) => {
     try {
       await api.post(`/api/clients/${c.id}/enable`, { enabled: !c.enabled });
@@ -141,6 +152,9 @@ export default function Clients() {
                         <span className="badge info">{t('clients.revoked')}</span>
                       ) : (
                         <div className="row gap">
+                          <button className="ghost small" onClick={() => void renameProfile(prof)}>
+                            {t('clients.rename')}
+                          </button>
                           <button className="ghost small" onClick={() => void showConfig(prof)}>
                             {t('clients.config')}
                           </button>

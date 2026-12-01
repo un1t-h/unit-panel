@@ -240,6 +240,12 @@ func (s *Store) DeleteProfile(ctx context.Context, id int64) error {
 	return err
 }
 
+// SetProfileLabel задаёт человекочитаемое имя профиля.
+func (s *Store) SetProfileLabel(ctx context.Context, id int64, label string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE profile SET label = ? WHERE id = ?`, label, id)
+	return err
+}
+
 // NextProfileAddress выдаёт следующий свободный адрес в подсети.
 func (s *Store) NextProfileAddress(ctx context.Context, nodeID int64, subnet string) (string, error) {
 	prefix, err := subnetPrefix(subnet)

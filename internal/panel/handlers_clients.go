@@ -272,6 +272,36 @@ func (p *Panel) handleProfileAdd(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"id": prof.ID, "address": prof.Address, "label": prof.Label})
 }
 
+func (p *Panel) handleProfileRename(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_id", "некорректный идентификатор")
+		return
+	}
+	var req struct {
+		Label string `json:"label"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "некорректный запрос")
+		return
+	}
+	label := strings.TrimSpace(req.Label)
+	if len(label) > 64 {
+		writeErr(w, http.StatusBadRequest, "bad_label", "метка профиля: не более 64 символов")
+		return
+	}
+	if _, err := p.st.Profile(r.Context(), id); err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "профиль не найден")
+		return
+	}
+	if err := p.st.SetProfileLabel(r.Context(), id, label); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "не удалось сохранить метку")
+		return
+	}
+	p.audit(r, "profile.rename", strconv.FormatInt(id, 10), "ok", label)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "label": label})
+}
+
 func (p *Panel) handleProfileRevoke(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
