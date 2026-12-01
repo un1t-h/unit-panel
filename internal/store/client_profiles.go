@@ -74,10 +74,10 @@ func (s *Store) ActiveClientProfiles(ctx context.Context) ([]ClientProfileStatus
 		if st.At < p.At {
 			seconds := float64(p.At - st.At)
 			if p.RxBytes >= st.RxBytes {
-				out[i].RxBps = int64(float64(p.RxBytes-st.RxBytes) / seconds)
+				out[i].RxBps = int64(float64(p.RxBytes-st.RxBytes) * 8 / seconds)
 			}
 			if p.TxBytes >= st.TxBytes {
-				out[i].TxBps = int64(float64(p.TxBytes-st.TxBytes) / seconds)
+				out[i].TxBps = int64(float64(p.TxBytes-st.TxBytes) * 8 / seconds)
 			}
 		}
 	}
