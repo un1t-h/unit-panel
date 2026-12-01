@@ -1503,7 +1503,7 @@ select {
   position: relative;
   z-index: 1;
   width: 100%;
-  height: clamp(380px, 56vh, 620px);
+  height: clamp(340px, 48vh, 540px);
   display: block;
   touch-action: none;
   cursor: grab;
@@ -1532,7 +1532,7 @@ select {
 .obsidian-label {
   fill: #dbe4f0;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   pointer-events: none;
   paint-order: stroke;
@@ -1542,7 +1542,7 @@ select {
 .obsidian-sub {
   fill: #8d99aa;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   pointer-events: none;
   paint-order: stroke;
   stroke: #101318;

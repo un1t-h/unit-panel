@@ -38,8 +38,8 @@ type GraphEdge = {
   health?: ExitHealth;
 };
 
-const W = 900;
-const H = 520;
+const W = 780;
+const H = 430;
 
 function hashJitter(id: string): number {
   let h = 2166136261;
@@ -79,7 +79,7 @@ function buildGraph(
       kind,
       label: node.name,
       sub: kind === 'entry' ? node.roles.join(' · ') : node.address,
-      x: (kind === 'entry' ? W * 0.28 : W * 0.72) + jitter * 0.5,
+      x: (kind === 'entry' ? W * 0.25 : W * 0.75) + jitter * 0.4,
       y: H / 2 + spread + jitter,
       radius: kind === 'entry' ? 20 + Math.min(14, linkCount * 3.2) : 24 + Math.min(20, clients * 1.8 + linkCount * 2.2),
       online: node.online,
@@ -139,7 +139,7 @@ function buildGraph(
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const dist = Math.max(1, Math.hypot(dx, dy));
-      const force = (dist - 420) * 0.012;
+      const force = (dist - 330) * 0.012;
       const fx = (dx / dist) * force;
       const fy = (dy / dist) * force;
       a.x += fx;
