@@ -123,8 +123,14 @@ func buildPayload(dataDir, dbPath string, manifest Manifest) ([]byte, error) {
 	}
 
 	// Согласованная копия базы: VACUUM INTO во временный файл.
-	tmpDB := filepath.Join(os.TempDir(), fmt.Sprintf("vpnpanel-backup-%d.db", time.Now().UnixNano()))
-	defer os.Remove(tmpDB)
+	// Каталог — внутри dataDir, а не os.TempDir(): в Docker /tmp часто
+	// ограничен tmpfs, и копия БД больше лимита роняет бэкап.
+	tmpDir, err := os.MkdirTemp(dataDir, ".backup-*")
+	if err != nil {
+		return nil, fmt.Errorf("временный каталог копии: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+	tmpDB := filepath.Join(tmpDir, "db.sqlite")
 
 	dbCopy, err := copyDatabase(dbPath, tmpDB)
 	if err != nil {

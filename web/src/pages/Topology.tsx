@@ -235,9 +235,12 @@ function CreateLink({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  const entryNodes = nodes.filter((n) => n.roles.includes('entry') || n.roles.includes('relay'));
+  const exitNodes = nodes.filter((n) => n.roles.includes('exit') || n.roles.includes('relay'));
+
   useEffect(() => {
-    if (!entry && nodes.length > 0) setEntry(nodes[0]!.id);
-    if (!exit && nodes.length > 1) setExit(nodes[1]!.id);
+    if (!entryNodes.some((n) => n.id === entry)) setEntry(entryNodes[0]?.id ?? 0);
+    if (!exitNodes.some((n) => n.id === exit)) setExit(exitNodes[0]?.id ?? 0);
   }, [nodes, entry, exit]);
 
   const submit = async (e: React.FormEvent) => {
@@ -276,7 +279,7 @@ function CreateLink({
         <label className="field">
           <span className="label">{t('topology.entry')}</span>
           <select value={entry} onChange={(e) => setEntry(Number(e.target.value))}>
-            {nodes.map((n) => (
+            {entryNodes.map((n) => (
               <option key={n.id} value={n.id}>
                 {n.name} ({n.address})
               </option>
@@ -286,7 +289,7 @@ function CreateLink({
         <label className="field">
           <span className="label">{t('topology.exit')}</span>
           <select value={exit} onChange={(e) => setExit(Number(e.target.value))}>
-            {nodes.map((n) => (
+            {exitNodes.map((n) => (
               <option key={n.id} value={n.id}>
                 {n.name} ({n.address})
               </option>

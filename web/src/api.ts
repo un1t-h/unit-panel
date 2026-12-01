@@ -5,9 +5,18 @@ export type ApiError = {
 };
 
 let csrfToken = '';
+let unauthorizedHandler: (() => void) | null = null;
 
 export function setCsrf(token: string): void {
   csrfToken = token;
+}
+
+export function getCsrf(): string {
+  return csrfToken;
+}
+
+export function setUnauthorizedHandler(fn: (() => void) | null): void {
+  unauthorizedHandler = fn;
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -33,6 +42,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
 
   if (!res.ok) {
+    if (res.status === 401 && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
     const obj = (data ?? {}) as { code?: string; message?: string };
     throw {
       status: res.status,
@@ -246,6 +258,7 @@ export type ServiceItem = {
   port: number;
   proto: string;
   subnet: string;
+  mtu?: number;
   state: string;
   container: string;
   endpoint: string;

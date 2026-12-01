@@ -639,7 +639,7 @@ function Services({ nodeId, onError }: { nodeId: number; onError: (s: string) =>
             </span>
           </div>
           <p className="muted small">
-            {s.subnet} · MTU · {s.obfuscation} · {s.container}
+            {s.subnet} · MTU {s.mtu ?? '—'} · {s.obfuscation} · {s.container}
           </p>
         </div>
       ))}

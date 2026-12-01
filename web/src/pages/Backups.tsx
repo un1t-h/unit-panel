@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, errorText, type BackupItem, type BackupSchedule } from '../api';
+import { api, errorText, getCsrf, type BackupItem, type BackupSchedule } from '../api';
 import { t } from '../i18n';
 
 export default function Backups() {
@@ -7,6 +7,7 @@ export default function Backups() {
   const [schedule, setSchedule] = useState<BackupSchedule>({ enabled: false, interval_hours: 24, keep: 14 });
   const [password, setPassword] = useState('');
   const [password2, setPassword2] = useState('');
+  const [schedulePassword, setSchedulePassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -58,7 +59,8 @@ export default function Backups() {
     e.preventDefault();
     setBusy(true);
     try {
-      await api.put('/api/backups/schedule', schedule);
+      await api.put('/api/backups/schedule', { ...schedule, password: schedulePassword });
+      setSchedulePassword('');
       setNotice(t('backups.schedule_saved'));
     } catch (err) {
       setError(errorText(err));
@@ -81,6 +83,7 @@ export default function Backups() {
         method: 'POST',
         body: form,
         credentials: 'same-origin',
+        headers: { 'X-CSRF-Token': getCsrf() },
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({ message: 'ошибка импорта' }));
@@ -200,6 +203,16 @@ export default function Backups() {
             />
           </label>
         </div>
+        <label className="field">
+          <span className="label">{t('backups.archive_password')}</span>
+          <input
+            type="password"
+            value={schedulePassword}
+            onChange={(e) => setSchedulePassword(e.target.value)}
+            autoComplete="new-password"
+          />
+          <span className="hint">{t('backups.archive_password_hint')}</span>
+        </label>
         <button className="primary" type="submit" disabled={busy}>
           {t('app.save')}
         </button>

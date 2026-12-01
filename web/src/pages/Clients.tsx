@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, errorText, type ClientItem, type NodeItem, type ProfileItem, type ShareInfo } from '../api';
 import { t } from '../i18n';
+import { copyText } from '../clipboard';
 
 export default function Clients() {
   const [clients, setClients] = useState<ClientItem[]>([]);
@@ -146,6 +147,7 @@ export default function Clients() {
                           <button
                             className="danger small"
                             onClick={async () => {
+                              if (!window.confirm(t('clients.revoke_confirm', { name: c.name }))) return;
                               try {
                                 await api.post(`/api/profiles/${prof.id}/revoke`);
                                 await load();
@@ -184,14 +186,6 @@ export default function Clients() {
           <p className="muted small">{t('clients.scan_hint')}</p>
           <pre className="logs">{config.conf}</pre>
           <div className="row gap">
-            <a
-              className="btn"
-              href={`/api/profiles/${config.profile.id}/config`}
-              download={`vpn-${config.profile.address}.conf`}
-              onClick={(e) => e.preventDefault()}
-            >
-              {t('clients.download')}
-            </a>
             <button
               className="ghost"
               onClick={() => {
@@ -220,7 +214,7 @@ export default function Clients() {
           <div className="row gap">
             <button
               className="primary"
-              onClick={() => void navigator.clipboard.writeText(window.location.origin + share.info.path)}
+              onClick={() => void copyText(window.location.origin + share.info.path)}
             >
               {t('app.copy')}
             </button>
@@ -243,18 +237,19 @@ function CreateClient({
   onCancel: () => void;
   onDone: () => void;
 }) {
+  const online = nodes.filter((n) => n.online && n.roles.includes('entry'));
   const [name, setName] = useState('');
   const [notes, setNotes] = useState('');
-  const [nodeID, setNodeID] = useState<number>(nodes[0]?.id ?? 0);
+  const [nodeID, setNodeID] = useState<number>(online[0]?.id ?? 0);
   const [obf, setObf] = useState<'compat' | 'awg3'>('compat');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!nodeID && nodes.length > 0) setNodeID(nodes[0]!.id);
+    if (!online.some((n) => n.id === nodeID)) {
+      setNodeID(online[0]?.id ?? 0);
+    }
   }, [nodes, nodeID]);
-
-  const online = nodes.filter((n) => n.online && n.roles.includes('entry'));
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();

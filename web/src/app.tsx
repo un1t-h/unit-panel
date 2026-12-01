@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, errorText, setCsrf, type Me, type SetupStatus } from './api';
+import { api, errorText, setCsrf, setUnauthorizedHandler, type Me, type SetupStatus } from './api';
 import { t } from './i18n';
 import Login from './pages/Login';
 import Setup from './pages/Setup';
@@ -54,6 +54,17 @@ export default function App() {
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+
+  // Любой 401 после истечения сессии возвращает на форму входа, а не
+  // оставляет страницу в бесконечных ошибках «требуется вход».
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setMe(null);
+      setCsrf('');
+      setPhase('login');
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
 
   useEffect(() => {
     const onHash = () => setPage(pageFromHash());
