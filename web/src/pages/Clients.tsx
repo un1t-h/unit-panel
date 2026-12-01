@@ -28,6 +28,7 @@ export default function Clients() {
   const [open, setOpen] = useState<number | null>(null);
   const [config, setConfig] = useState<{ profile: ProfileItem; conf: string; qr: string } | null>(null);
   const [share, setShare] = useState<{ profile: ProfileItem; info: ShareInfo } | null>(null);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
 
   const load = useCallback(async () => {
     try {
@@ -54,6 +55,10 @@ export default function Clients() {
     const id = window.setInterval(() => void load(), 15000);
     return () => window.clearInterval(id);
   }, [load]);
+
+  useEffect(() => {
+    setSelected(new Set());
+  }, [open]);
 
   const showConfig = async (profile: ProfileItem) => {
     setError('');
@@ -115,6 +120,42 @@ export default function Clients() {
     }
   };
 
+  const toggleSelected = (id: number) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const bulkSetExit = async (profiles: ProfileItem[], linkID: number) => {
+    const targets = profiles.filter((p) => !p.revoked);
+    if (targets.length === 0) return;
+    try {
+      for (const prof of targets) {
+        if (linkID === 0) await api.del(`/api/profiles/${prof.id}/exit`);
+        else await api.put(`/api/profiles/${prof.id}/exit`, { link_id: linkID });
+      }
+      setSelected(new Set());
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const deleteProfiles = async (profiles: ProfileItem[]) => {
+    if (profiles.length === 0) return;
+    if (!window.confirm(t('clients.bulk_delete_confirm', { n: profiles.length }))) return;
+    try {
+      for (const prof of profiles) await api.del(`/api/profiles/${prof.id}`);
+      setSelected(new Set());
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
   const toggle = async (c: ClientItem) => {
     try {
       await api.post(`/api/clients/${c.id}/enable`, { enabled: !c.enabled });
@@ -163,7 +204,11 @@ export default function Clients() {
       )}
 
       <div className="stack">
-        {clients.map((c) => (
+        {clients.map((c) => {
+          const selectedProfiles = c.profiles.filter((p) => selected.has(p.id));
+          const selectedNodes = new Set(selectedProfiles.map((p) => p.node_id));
+          const bulkExits = selectedNodes.size === 1 ? exitsForNode([...selectedNodes][0]!) : [];
+          return (
           <div className="card" key={c.id}>
             <div className="row between">
               <div>
@@ -185,19 +230,59 @@ export default function Clients() {
 
             {open === c.id && (
               <div className="stack">
+                {selectedProfiles.length > 0 && (
+                  <div className="bulk-actions">
+                    <strong>{t('clients.selected', { n: selectedProfiles.length })}</strong>
+                    <select
+                      defaultValue={-1}
+                      disabled={bulkExits.length === 0}
+                      onChange={(e) => {
+                        const value = Number(e.target.value);
+                        if (value >= 0) void bulkSetExit(selectedProfiles, value);
+                      }}
+                    >
+                      <option value={-1}>
+                        {bulkExits.length === 0
+                          ? t('clients.bulk_exit_mixed')
+                          : t('clients.bulk_exit')}
+                      </option>
+                      <option value={0}>{t('clients.exit.auto')}</option>
+                      {bulkExits.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.name} → {l.exit_name}
+                        </option>
+                      ))}
+                    </select>
+                    <button className="danger small" onClick={() => void deleteProfiles(selectedProfiles)}>
+                      {t('clients.bulk_delete')}
+                    </button>
+                    <button className="ghost small" onClick={() => setSelected(new Set())}>
+                      {t('clients.clear_selection')}
+                    </button>
+                  </div>
+                )}
                 {c.profiles.map((prof) => {
                   const exits = exitsForNode(prof.node_id);
                   const assignment = assignmentFor(prof.id);
                   return (
                   <div className="profile" key={prof.id}>
                     <div className="row between">
-                      <div>
-                        <div className="profile-title">
-                          {prof.label || t('clients.profile.unnamed')}
-                        </div>
-                        <div className="mono small">{prof.address}</div>
-                        <div className="muted small">
-                          {prof.node_name} · {prof.endpoint} · {prof.obfuscation}
+                      <div className="row gap">
+                        <input
+                          type="checkbox"
+                          className="profile-check"
+                          checked={selected.has(prof.id)}
+                          onChange={() => toggleSelected(prof.id)}
+                          aria-label={t('clients.select_profile')}
+                        />
+                        <div>
+                          <div className="profile-title">
+                            {prof.label || t('clients.profile.unnamed')}
+                          </div>
+                          <div className="mono small">{prof.address}</div>
+                          <div className="muted small">
+                            {prof.node_name} · {prof.endpoint} · {prof.obfuscation}
+                          </div>
                         </div>
                       </div>
                       {prof.revoked ? (
@@ -226,6 +311,12 @@ export default function Clients() {
                             }}
                           >
                             {t('clients.revoke')}
+                          </button>
+                          <button
+                            className="danger small"
+                            onClick={() => void deleteProfiles([prof])}
+                          >
+                            {t('clients.delete_profile')}
                           </button>
                         </div>
                       )}
@@ -263,7 +354,8 @@ export default function Clients() {
               </div>
             )}
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {config && (

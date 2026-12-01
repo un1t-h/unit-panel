@@ -148,16 +148,21 @@ export default function TopologyPage() {
             <h2>{t('topology.analytics')}</h2>
             <p className="muted small">{t('topology.analytics_hint')}</p>
           </div>
-          <div className="tabs">
-            {(Object.keys(historyHours) as HistoryPeriod[]).map((p) => (
-              <button
-                key={p}
-                className={period === p ? 'tab active' : 'tab'}
-                onClick={() => setPeriod(p)}
-              >
-                {p === '6h' ? t('topology.period.6h') : t('topology.period.24h')}
-              </button>
-            ))}
+          <div className="row gap">
+            <div className="tabs">
+              {(Object.keys(historyHours) as HistoryPeriod[]).map((p) => (
+                <button
+                  key={p}
+                  className={period === p ? 'tab active' : 'tab'}
+                  onClick={() => setPeriod(p)}
+                >
+                  {p === '6h' ? t('topology.period.6h') : t('topology.period.24h')}
+                </button>
+              ))}
+            </div>
+            <button className="ghost small" onClick={() => exportHistory(data.links, history)}>
+              {t('topology.export_csv')}
+            </button>
           </div>
         </div>
         <div className="exit-chart-grid">
@@ -257,6 +262,24 @@ export default function TopologyPage() {
       <p className="muted small">{t('topology.hint')}</p>
     </div>
   );
+}
+
+function exportHistory(links: LinkItem[], samples: ExitSample[]) {
+  const names = new Map(links.map((l) => [l.id, `${l.name} (${l.entry_name} → ${l.exit_name})`]));
+  const header = 'link,time,download_kbps,rtt_ms,cpu_percent,load1\n';
+  const rows = samples
+    .map((s) => {
+      const name = `"${(names.get(s.link_id) ?? String(s.link_id)).replaceAll('"', '""')}"`;
+      return `${name},${new Date(s.at * 1000).toISOString()},${s.download_kbps},${s.rtt_ms},${s.cpu_percent.toFixed(2)},${s.load1.toFixed(2)}`;
+    })
+    .join('\n');
+  const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `vpnpanel-exits-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 function SelectedLink({

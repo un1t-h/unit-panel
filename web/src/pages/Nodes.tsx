@@ -40,13 +40,43 @@ export default function Nodes(_props: Props) {
   return (
     <div className="stack">
       <div className="row between">
-        <h1>{t('nodes.title')}</h1>
+        <div>
+          <h1>{t('nodes.title')}</h1>
+          <p className="muted small">{t('nodes.subtitle')}</p>
+        </div>
         <button className="primary" onClick={() => setWizard(true)}>
           {t('nodes.add')}
         </button>
       </div>
 
       {error && <p className="error">{error}</p>}
+
+      <div className="metric-grid">
+        <NodeMetric
+          label={t('nodes.metric.online')}
+          value={`${nodes.filter((n) => n.online).length}/${nodes.length}`}
+          hint={t('nodes.metric.online_hint')}
+          tone={nodes.length > 0 && nodes.every((n) => n.online) ? 'ok' : 'warn'}
+        />
+        <NodeMetric
+          label={t('nodes.metric.entries')}
+          value={String(nodes.filter((n) => n.roles.includes('entry') || n.roles.includes('relay')).length)}
+          hint={t('nodes.metric.entries_hint')}
+          tone="info"
+        />
+        <NodeMetric
+          label={t('nodes.metric.exits')}
+          value={String(nodes.filter((n) => n.roles.includes('exit')).length)}
+          hint={t('nodes.metric.exits_hint')}
+          tone="info"
+        />
+        <NodeMetric
+          label={t('nodes.metric.errors')}
+          value={String(nodes.filter((n) => !n.online && n.status === 'error').length)}
+          hint={t('nodes.metric.errors_hint')}
+          tone={nodes.some((n) => !n.online && n.status === 'error') ? 'warn' : 'ok'}
+        />
+      </div>
 
       {nodes.length === 0 ? (
         <div className="card">
@@ -59,6 +89,26 @@ export default function Nodes(_props: Props) {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+function NodeMetric({
+  label,
+  value,
+  hint,
+  tone,
+}: {
+  label: string;
+  value: string;
+  hint: string;
+  tone: 'ok' | 'warn' | 'info';
+}) {
+  return (
+    <div className={`card metric metric-${tone}`}>
+      <span className="muted small">{label}</span>
+      <strong>{value}</strong>
+      <span className="muted small">{hint}</span>
     </div>
   );
 }
@@ -177,6 +227,12 @@ function NodeCard({ node, onChanged }: { node: NodeItem; onChanged: () => void }
         </div>
       </div>
 
+      <ResourceBars
+        cpu={res.cpu_percent ?? 0}
+        mem={res.mem_total ? ((res.mem_used ?? 0) / res.mem_total) * 100 : 0}
+        disk={res.disk_total ? ((res.disk_used ?? 0) / res.disk_total) * 100 : 0}
+      />
+
       <dl className="grid compact">
         <div>
           <dt>{t('nodes.roles')}</dt>
@@ -287,6 +343,30 @@ function NodeCard({ node, onChanged }: { node: NodeItem; onChanged: () => void }
           </span>
         )}
       </div>
+    </div>
+  );
+}
+
+function ResourceBars({ cpu, mem, disk }: { cpu: number; mem: number; disk: number }) {
+  const bars = [
+    { key: 'cpu', label: 'CPU', value: cpu },
+    { key: 'mem', label: 'RAM', value: mem },
+    { key: 'disk', label: 'Disk', value: disk },
+  ];
+  return (
+    <div className="resource-bars">
+      {bars.map((b) => (
+        <div key={b.key} className="resource-bar" title={`${b.label}: ${Math.round(b.value)}%`}>
+          <span className="muted small">{b.label}</span>
+          <div className="bar">
+            <span
+              className={b.value > 90 ? 'danger' : b.value > 70 ? 'warn' : ''}
+              style={{ width: `${Math.min(100, Math.max(0, b.value))}%` }}
+            />
+          </div>
+          <span className="muted small">{Math.round(b.value)}%</span>
+        </div>
+      ))}
     </div>
   );
 }

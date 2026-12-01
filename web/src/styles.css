@@ -1123,3 +1123,49 @@ button:active:not(:disabled) {
   height: 110px;
   display: block;
 }
+.bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg));
+}
+.bulk-actions select {
+  width: auto;
+  min-width: 180px;
+  padding: 5px 9px;
+  font-size: 13px;
+}
+.profile-check {
+  width: auto;
+  margin-top: 3px;
+}
+.resource-bars {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 4px 0 14px;
+}
+.resource-bar {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 7px;
+}
+.resource-bar .bar {
+  margin: 0;
+}
+.bar span.warn {
+  background: var(--warn);
+}
+.bar span.danger {
+  background: var(--error);
+}
+@media (max-width: 620px) {
+  .resource-bars {
+    grid-template-columns: 1fr;
+  }
+}

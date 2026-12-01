@@ -302,6 +302,28 @@ func (p *Panel) handleProfileRename(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "label": label})
 }
 
+func (p *Panel) handleProfileDelete(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_id", "некорректный идентификатор")
+		return
+	}
+	prof, err := p.st.Profile(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "профиль не найден")
+		return
+	}
+	if err := p.st.DeleteProfile(r.Context(), id); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "не удалось удалить профиль")
+		return
+	}
+	if _, err := p.ApplyNode(r.Context(), prof.NodeID); err != nil {
+		p.log.Warn("узел не обновился после удаления профиля", "node", prof.NodeID, "error", err)
+	}
+	p.audit(r, "profile.delete", strconv.FormatInt(id, 10), "ok", "")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (p *Panel) handleProfileRevoke(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
