@@ -206,6 +206,12 @@ const ru = {
   'settings.audit.more': 'Показать ещё',
 
   'clients.title': 'Клиенты',
+  'clients.subtitle': 'Компактный список клиентов и их профилей',
+  'clients.metric.clients': 'клиентов',
+  'clients.metric.profiles': 'профилей',
+  'clients.metric.online': 'на связи',
+  'clients.traffic_total': 'трафик: {value}',
+  'clients.actions': 'Действия',
   'clients.search': 'Поиск по имени, адресу, профилю…',
   'clients.not_found': 'Ничего не найдено.',
   'clients.add': 'Добавить клиента',
