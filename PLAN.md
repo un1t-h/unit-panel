@@ -202,3 +202,15 @@ for p in 30688 30689 30690 30691; do for i in 1 2 3; do sudo ip rule del pref $p
 - Проверить fail-closed/fail-open на живом клиенте.
 - DoH/DNS для proxy-доменов через выбранный выход (сейчас fallback direct — утечка DNS).
 - Multi-exit: per-exit TT client/iface/table/mark, client→exit mapping.
+
+## 8. Live P0 deployment (2026-12-01, entry-node)
+
+- Панель: `vpnpanel:0.1.0`, commit `4b3624f` (P0 + stats backfill + one-transaction nft populate).
+- Агент: `vpnpanel-agent:routing3`.
+- Ревизии: старые документы очищены от секретов при старте (41 ревизия; проверка `PrivateKey`/`PresharedKey`/`key_pem`/`password =` — 0 совпадений).
+- Статистика: одноразовый backfill за 7 дней, `setting stats.rollup_v2=done`; часовые/суточные коробки пересчитаны из минут. Данные старше 7 дней восстановить нельзя (минуты удалены), 30-дневный график частично остаётся старым.
+- nft: `direct4` 7427 интервалов (из 8691 CIDR), `proxy4` 21082 (из 27526). Причина падения apply: старый код добавлял чанки отдельными `nft add element`; пересекающиеся подсети (195.62.x) в nft 1.1.3 ломали инкрементальную транзакцию. Новый код пишет `add element` в один `nft -f`.
+- DNS-прокси: `10.66.1.1:53` слушает; synthetic client: direct — через main/домашний IP, proxy — через TT/выход; реальный клиент .4 на связи.
+- Rollback-теги: `vpnpanel:0.1.0-backup-20261201-074024` (исходная), `vpnpanel:0.1.0-p0-saved`, `vpnpanel:0.1.0-stats-saved`; агент `vpnpanel-agent:routing2`/`routing3`; старые контейнеры сохранены.
+- Пре-редакционные копии БД удалены. `applied.json`/state агента содержат ключи по назначению и остаются root-only.
+- Известные хвосты: `blocked-domains` при старте может получить TLS timeout (старый список сохраняется, retry); вкладку панели нужно перезагрузить после обновления (старый JS без обработчика 401); fail-open на живом клиенте ещё не проверялся.
