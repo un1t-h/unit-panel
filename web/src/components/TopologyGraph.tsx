@@ -258,23 +258,29 @@ export default function TopologyGraph({
   };
 
   const movePan = (e: ReactPointerEvent<Element>) => {
-    if (drag.current) {
+    const dragged = drag.current;
+    if (dragged) {
       const p = toGraph(e.clientX, e.clientY);
       setGraphNodes((prev) =>
         prev.map((n) =>
-          n.id === drag.current!.id
-            ? { ...n, x: Math.max(40, Math.min(W - 40, p.x - drag.current!.dx)), y: Math.max(40, Math.min(H - 40, p.y - drag.current!.dy)) }
+          n.id === dragged.id
+            ? {
+                ...n,
+                x: Math.max(40, Math.min(W - 40, p.x - dragged.dx)),
+                y: Math.max(40, Math.min(H - 40, p.y - dragged.dy)),
+              }
             : n,
         ),
       );
       return;
     }
-    if (!pan.current) return;
+    const panning = pan.current;
+    if (!panning) return;
     const rect = svgRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const dx = ((e.clientX - pan.current.x) / rect.width) * W;
-    const dy = ((e.clientY - pan.current.y) / rect.height) * H;
-    setView((v) => ({ ...v, x: pan.current!.vx + dx, y: pan.current!.vy + dy }));
+    const dx = ((e.clientX - panning.x) / rect.width) * W;
+    const dy = ((e.clientY - panning.y) / rect.height) * H;
+    setView((v) => ({ ...v, x: panning.vx + dx, y: panning.vy + dy }));
   };
 
   const endPointer = (e: ReactPointerEvent<SVGSVGElement>) => {
@@ -293,7 +299,11 @@ export default function TopologyGraph({
     e.stopPropagation();
     const p = toGraph(e.clientX, e.clientY);
     drag.current = { id: node.id, dx: p.x - node.x, dy: p.y - node.y };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* некоторые браузеры не дают capture на SVG-группе */
+    }
     setFocus(node.id);
   };
 

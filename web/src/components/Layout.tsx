@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { t } from '../i18n';
 import { applyTheme, currentTheme, type Theme } from '../theme';
 import type { Me } from '../api';
+import ErrorBoundary from './ErrorBoundary';
 
 export type Page = 'overview' | 'nodes' | 'clients' | 'topology' | 'routing' | 'stats' | 'backups' | 'settings';
 
@@ -101,7 +102,7 @@ export default function Layout({ page, onNavigate, me, onLogout, children }: Pro
         </header>
         <main className="content">
           <div className="page-enter" key={page}>
-            {children}
+            <ErrorBoundary key={page}>{children}</ErrorBoundary>
           </div>
         </main>
       </div>
