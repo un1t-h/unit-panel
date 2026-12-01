@@ -1226,6 +1226,11 @@ input.search {
 }
 .client-card.open {
   border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  /* Меню профиля не должно обрезаться границами карточки. */
+  overflow: visible;
+}
+.client-card.open .client-detail {
+  border-radius: 0 0 9px 9px;
 }
 .client-row {
   display: flex;

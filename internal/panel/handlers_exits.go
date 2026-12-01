@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"time"
@@ -105,6 +106,9 @@ func (p *Panel) handleProfileExitClear(w http.ResponseWriter, r *http.Request) {
 	}
 	p.audit(r, "profile.exit_clear", strconv.FormatInt(id, 10), "ok", "")
 	p.reapplyEntryNodeAsync(prof.NodeID, "profile.exit_clear")
+	// Сразу возвращаем профиль в автоматическую балансировку, не ожидая
+	// следующего минутного прохода.
+	go p.balanceOnce(context.Background())
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

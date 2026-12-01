@@ -485,6 +485,12 @@ function ProfileRow({
   onDelete: () => void;
 }) {
   const online = profileOnline(profile);
+  // Автоматическое закрепление тоже хранится в client_exit, но с manual=false.
+  // В списке оно должно оставаться «автоматически», а не выглядеть ручным.
+  const autoExit =
+    assignment && !assignment.manual
+      ? exitLinks.find((l) => l.id === assignment.link_id)
+      : undefined;
   return (
     <div className={`profile-row ${profile.revoked ? 'revoked' : ''}`}>
       <input
@@ -514,11 +520,15 @@ function ProfileRow({
       {!profile.revoked && exitLinks.length > 0 ? (
         <select
           className="exit-select"
-          value={assignment?.link_id ?? 0}
+          value={assignment?.manual ? assignment.link_id : 0}
           onChange={(e) => onExit(Number(e.target.value))}
           title={t('clients.exit')}
         >
-          <option value={0}>{t('clients.exit.auto')}</option>
+          <option value={0}>
+            {autoExit
+              ? t('clients.exit.auto_current', { name: autoExit.name })
+              : t('clients.exit.auto')}
+          </option>
           {exitLinks.map((l) => (
             <option key={l.id} value={l.id}>
               {l.name} → {l.exit_name}

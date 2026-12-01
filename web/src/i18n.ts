@@ -245,6 +245,7 @@ const ru = {
   'clients.rename_prompt': 'Название профиля',
   'clients.exit': 'Выход',
   'clients.exit.auto': 'автоматически',
+  'clients.exit.auto_current': 'автоматически · сейчас {name}',
   'clients.exit.manual': 'закреплён',
   'clients.delete_profile': 'Удалить профиль',
   'clients.select_profile': 'Выбрать профиль',
