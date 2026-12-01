@@ -368,8 +368,10 @@ export default function TopologyGraph({
     setFocus(n.id);
     setDetail({ kind: 'node', id: n.id });
     onSelectLink?.(null);
-    const k = 1.75;
-    animateView({ x: W / 2 - n.x * k, y: H / 2 - n.y * k, k });
+    const k = 1.65;
+    // Оставляем выбранный узел вне всплывающей карточки.
+    const targetX = (n.x > W / 2 ? W * 0.7 : W * 0.3);
+    animateView({ x: targetX - n.x * k, y: H / 2 - n.y * k, k });
   };
 
   const focusLink = (e: GraphEdge) => {
@@ -379,8 +381,9 @@ export default function TopologyGraph({
     onSelectLink?.(e.link.id);
     const mx = (e.a.x + e.b.x) / 2;
     const my = (e.a.y + e.b.y) / 2;
-    const k = 1.45;
-    animateView({ x: W / 2 - mx * k, y: H / 2 - my * k, k });
+    const k = 1.35;
+    const targetX = (mx > W / 2 ? W * 0.7 : W * 0.3);
+    animateView({ x: targetX - mx * k, y: H / 2 - my * k, k });
   };
 
   const resetView = () => {
