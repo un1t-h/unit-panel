@@ -60,7 +60,7 @@ export default function TopologyPage() {
 
   useEffect(() => {
     void load();
-    const id = window.setInterval(() => void load(), 10000);
+    const id = window.setInterval(() => void load(), 5000);
     return () => window.clearInterval(id);
   }, [load]);
 

@@ -117,11 +117,11 @@ func (p *Panel) statsBackfill(ctx context.Context) {
 	p.log.Info("старая статистика пересчитана", "since", now.Add(-minuteRetention).UTC().Format(time.RFC3339))
 }
 
-// statsLoop2 собирает статус/скорость клиентов каждые 15 секунд и
+// statsLoop2 собирает статус/скорость клиентов каждые 10 секунд и
 // сворачивает трафик раз в 10 минут.
 func (p *Panel) statsLoop2(ctx context.Context) {
 	p.statsBackfill(ctx)
-	collect := time.NewTicker(15 * time.Second)
+	collect := time.NewTicker(10 * time.Second)
 	rollup := time.NewTicker(10 * time.Minute)
 	defer collect.Stop()
 	defer rollup.Stop()

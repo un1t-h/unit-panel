@@ -26,6 +26,8 @@ type GraphNode = {
   sub: string;
   x: number;
   y: number;
+  anchorX: number;
+  anchorY: number;
   radius: number;
   online: boolean;
   links: number;
@@ -56,6 +58,11 @@ type GraphEdge = {
 const W = 860;
 const H = 500;
 
+type GraphView = { x: number; y: number; k: number };
+// Кэш живёт до перезагрузки страницы и переживает переход между вкладками.
+let cachedView: GraphView | null = null;
+let cachedManual = false;
+
 function hashJitter(id: string): number {
   let h = 2166136261;
   for (let i = 0; i < id.length; i++) {
@@ -74,6 +81,25 @@ function speedLabel(bps: number): string {
   const mbps = bps / 1_000_000;
   if (mbps >= 1) return `${mbps.toFixed(mbps >= 10 ? 0 : 1)} Mbps`;
   return `${(bps / 1000).toFixed(0)} Kbps`;
+}
+
+function fitView(nodes: GraphNode[]): GraphView {
+  if (nodes.length === 0) return { x: 0, y: 0, k: 1 };
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const n of nodes) {
+    minX = Math.min(minX, n.x - n.radius - 30);
+    maxX = Math.max(maxX, n.x + n.radius + 110);
+    minY = Math.min(minY, n.y - n.radius - 24);
+    maxY = Math.max(maxY, n.y + n.radius + 58);
+  }
+  const width = Math.max(1, maxX - minX);
+  const height = Math.max(1, maxY - minY);
+  const k = Math.min(1.9, Math.max(0.35, Math.min((W - 60) / width, (H - 50) / height)));
+  return {
+    k,
+    x: W / 2 - ((minX + maxX) / 2) * k,
+    y: H / 2 - ((minY + maxY) / 2) * k,
+  };
 }
 
 function buildGraph(
@@ -98,13 +124,17 @@ function buildGraph(
         }).length;
     const spread = total <= 1 ? 0 : (index - (total - 1) / 2) * 150;
     const jitter = hashJitter(`${kind}:${node.id}`) * 34 - 17;
+    const anchorX = kind === 'entry' ? 96 : 330 + index * 150;
+    const anchorY = H / 2 + spread;
     graphNodes.push({
       id: `${kind}:${node.id}`,
       kind,
       label: node.name,
       sub: kind === 'entry' ? node.roles.join(' · ') : node.address,
-      x: (kind === 'entry' ? W * 0.24 : W * 0.76) + jitter,
-      y: H / 2 + spread,
+      x: anchorX + jitter,
+      y: anchorY + jitter,
+      anchorX,
+      anchorY,
       radius: kind === 'entry' ? 18 + Math.min(12, linkCount * 3) : 21 + Math.min(17, clients * 1.7 + linkCount * 1.8),
       online: node.online,
       links: linkCount,
@@ -146,15 +176,19 @@ function buildGraph(
     if (!exitNode) continue;
     const idx = byLink.get(link.id) ?? 0;
     byLink.set(link.id, idx + 1);
-    const angle = (idx * 2.399 + hashJitter(`p:${p.profile_id}`) * 1.5) % (Math.PI * 2);
-    const dist = 105 + (idx % 3) * 24;
+    const ring = Math.floor(idx / 4);
+    const slot = idx % 4;
+    const anchorX = (exitNode.anchorX ?? exitNode.x) + 135 + ring * 82;
+    const anchorY = (exitNode.anchorY ?? exitNode.y) + (slot - 1.5) * 64;
     graphNodes.push({
       id: `client:${p.profile_id}`,
       kind: 'client',
       label: p.label || p.client_name,
       sub: p.address,
-      x: exitNode.x + Math.cos(angle) * dist,
-      y: exitNode.y + Math.sin(angle) * dist,
+      x: anchorX + (hashJitter(`px:${p.profile_id}`) * 18 - 9),
+      y: anchorY + (hashJitter(`py:${p.profile_id}`) * 18 - 9),
+      anchorX,
+      anchorY,
       radius: 6.5 + Math.min(7, Math.log10(1 + profileRate(p)) * 1.9),
       online: true,
       links: 1,
@@ -219,9 +253,9 @@ function buildGraph(
       b.y -= fy;
     }
     for (const n of graphNodes) {
-      n.x += (W / 2 - n.x) * 0.0007;
-      n.y += (H / 2 - n.y) * 0.0007;
-      n.x = Math.max(50, Math.min(W - 50, n.x));
+      n.x += (n.anchorX - n.x) * 0.018;
+      n.y += (n.anchorY - n.y) * 0.008;
+      n.x = Math.max(45, n.x);
       n.y = Math.max(45, Math.min(H - 45, n.y));
     }
   }
@@ -264,7 +298,8 @@ export default function TopologyGraph({
   const [hover, setHover] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const [detail, setDetail] = useState<{ kind: 'node'; id: string } | { kind: 'link'; id: number } | null>(null);
-  const [view, setView] = useState({ x: 0, y: 0, k: 1 });
+  const [view, setView] = useState<GraphView>(() => cachedView ?? { x: 0, y: 0, k: 0 });
+  const manualView = useRef(cachedManual);
   const drag = useRef<{ id: string; dx: number; dy: number } | null>(null);
   const pan = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -274,6 +309,14 @@ export default function TopologyGraph({
   useEffect(() => {
     nodesRef.current = graphNodes;
   }, [graphNodes]);
+
+  // Авто-масштаб по крайним узлам, пока пользователь не задал масштаб вручную.
+  useEffect(() => {
+    if (manualView.current) return;
+    const fit = fitView(layout.nodes);
+    cachedView = fit;
+    setView(fit);
+  }, [layout.nodes]);
 
   // Плавно переводим узлы в новые позиции при появлении/перепривязке клиентов.
   useEffect(() => {
@@ -390,7 +433,19 @@ export default function TopologyGraph({
     setFocus(null);
     setDetail(null);
     onSelectLink?.(null);
-    animateView({ x: 0, y: 0, k: 1 });
+    manualView.current = false;
+    cachedManual = false;
+    cachedView = null;
+    animateView(fitView(graphNodes));
+  };
+
+  const zoomBy = (factor: number) => {
+    const k = Math.max(0.4, Math.min(2.8, (view.k || 1) * factor));
+    const target = { ...view, k };
+    manualView.current = true;
+    cachedManual = true;
+    cachedView = target;
+    animateView(target);
   };
 
   const startPan = (e: ReactPointerEvent<SVGSVGElement>) => {
@@ -426,7 +481,13 @@ export default function TopologyGraph({
     if (!rect) return;
     const dx = ((e.clientX - panning.x) / rect.width) * W;
     const dy = ((e.clientY - panning.y) / rect.height) * H;
-    setView((v) => ({ ...v, x: panning.vx + dx, y: panning.vy + dy }));
+    manualView.current = true;
+    cachedManual = true;
+    setView((v) => {
+      const next = { ...v, x: panning.vx + dx, y: panning.vy + dy };
+      cachedView = next;
+      return next;
+    });
   };
 
   const endPointer = (e: ReactPointerEvent<SVGSVGElement>) => {
@@ -480,14 +541,14 @@ export default function TopologyGraph({
         <div className="row gap">
           <button
             className="ghost small"
-            onClick={() => animateView({ ...view, k: Math.min(2.8, view.k * 1.18) })}
+            onClick={() => zoomBy(1.18)}
             aria-label={t('topology.graph_zoom_in')}
           >
             +
           </button>
           <button
             className="ghost small"
-            onClick={() => animateView({ ...view, k: Math.max(0.4, view.k / 1.18) })}
+            onClick={() => zoomBy(1 / 1.18)}
             aria-label={t('topology.graph_zoom_out')}
           >
             −
@@ -605,6 +666,14 @@ export default function TopologyGraph({
                 <path
                   d={`M ${e.a.x} ${e.a.y} Q ${mx} ${my} ${e.b.x} ${e.b.y}`}
                   fill="none"
+                  stroke="transparent"
+                  strokeWidth={e.kind === 'client' ? 14 : 22}
+                  pointerEvents="stroke"
+                />
+                <path
+                  d={`M ${e.a.x} ${e.a.y} Q ${mx} ${my} ${e.b.x} ${e.b.y}`}
+                  fill="none"
+                  pointerEvents="none"
                   stroke={stroke}
                   strokeWidth={e.kind === 'client' ? 0.9 : e.active ? 2.4 : 1.2 + Math.min(3, e.weight * 0.3)}
                   strokeDasharray={e.kind === 'client' ? '2 4' : e.active ? '7 7' : undefined}
@@ -660,7 +729,8 @@ export default function TopologyGraph({
                   }
                 }}
               >
-                <circle r={n.radius + (n.kind === 'client' ? 8 : 15)} fill={fill} opacity="0.09" />
+                <circle className="node-halo" r={n.radius + (n.kind === 'client' ? 8 : 15)} fill={fill} opacity="0.09" />
+                {focus === n.id && <circle className="node-focus-ring" r={n.radius + 7} fill="none" />}
                 <circle r={n.radius} fill={fill} filter="url(#node-glow)" className="node-core" />
                 <circle r={n.radius} fill="none" stroke="#dfe8f5" strokeOpacity="0.35" />
                 <text y={n.radius + (n.kind === 'client' ? 14 : 19)} textAnchor="middle" className="obsidian-label">
