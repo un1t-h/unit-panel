@@ -21,3 +21,6 @@ setup-token
 # Прочее
 .DS_Store
 *.log
+
+# TypeScript incremental build
+web/tsconfig.tsbuildinfo
