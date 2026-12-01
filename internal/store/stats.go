@@ -93,6 +93,22 @@ func (s *Store) TrafficTotal(ctx context.Context, step, scope string, refID, fro
 	return rx, tx, err
 }
 
+// TrafficTotals возвращает суммарный трафик по области за период (все ref_id).
+// Нужен для карточек «всего», которые не должны ограничиваться top-N.
+func (s *Store) TrafficTotals(ctx context.Context, step, scope string, from, to int64) (rx, tx int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(rx_bytes),0), COALESCE(SUM(tx_bytes),0)
+		FROM traffic_point WHERE step = ? AND scope = ? AND bucket >= ? AND bucket <= ?`,
+		step, scope, from, to).Scan(&rx, &tx)
+	return rx, tx, err
+}
+
+// PruneClientStats удаляет старые срезы client_stat. Для UI нужен только
+// последний срез по профилю, но таблица растёт на строку в минуту на профиль.
+func (s *Store) PruneClientStats(ctx context.Context, before int64) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM client_stat WHERE at < ?`, before)
+	return err
+}
+
 // TopTraffic возвращает ссылки с наибольшим трафиком за период.
 func (s *Store) TopTraffic(ctx context.Context, step, scope string, from, to int64, limit int) ([]TrafficPoint, []int64, error) {
 	if limit <= 0 || limit > 100 {
@@ -121,19 +137,35 @@ func (s *Store) TopTraffic(ctx context.Context, step, scope string, from, to int
 }
 
 // RollupTraffic сворачивает минуты в часы и часы в сутки за указанный интервал.
+//
+// Границы расширяются до полных корзин: окно в 3 часа не должно пересчитывать
+// часовую корзину только по последним минутам. Иначе каждый следующий rollup
+// затирает ранее посчитанную сумму всё более коротким хвостом.
 func (s *Store) RollupTraffic(ctx context.Context, fromMinute, toMinute int64) error {
+	if toMinute < fromMinute {
+		return nil
+	}
 	for _, pair := range [][2]string{{StepMinute, StepHour}, {StepHour, StepDay}} {
 		src, dst := pair[0], pair[1]
+		var srcFrom, srcTo int64
+		switch dst {
+		case StepHour:
+			srcFrom = (fromMinute / 3600) * 3600
+			srcTo = ((toMinute / 3600) + 1) * 3600
+		default:
+			srcFrom = (fromMinute / 86400) * 86400
+			srcTo = ((toMinute / 86400) + 1) * 86400
+		}
 		for _, scope := range []string{ScopeClient, ScopeNode} {
 			query := fmt.Sprintf(`INSERT INTO traffic_point(step, scope, ref_id, bucket, rx_bytes, tx_bytes)
 				SELECT ?, scope, ref_id, (bucket / %d) * %d, SUM(rx_bytes), SUM(tx_bytes)
 				FROM traffic_point
-				WHERE step = ? AND scope = ? AND bucket >= ? AND bucket <= ?
-				GROUP BY ref_id, (bucket / %d) * %d
+				WHERE step = ? AND scope = ? AND bucket >= ? AND bucket < ?
+				GROUP BY scope, ref_id, (bucket / %d) * %d
 				ON CONFLICT(step, scope, ref_id, bucket) DO UPDATE SET
 					rx_bytes = excluded.rx_bytes, tx_bytes = excluded.tx_bytes`,
 				period(dst), period(dst), period(dst), period(dst))
-			if _, err := s.db.ExecContext(ctx, query, dst, src, scope, fromMinute, toMinute); err != nil {
+			if _, err := s.db.ExecContext(ctx, query, dst, src, scope, srcFrom, srcTo); err != nil {
 				return err
 			}
 		}

@@ -17,6 +17,9 @@ import (
 const (
 	minuteRetention = 7 * 24 * time.Hour
 	hourRetention   = 90 * 24 * time.Hour
+	// client_stat нужен только для последнего среза профиля; старые строки
+	// удаляем, иначе таблица растёт на строку в минуту на каждый профиль.
+	clientStatRetention = 30 * 24 * time.Hour
 )
 
 // counterCache хранит последние абсолютные значения счётчиков, чтобы считать дельты
@@ -91,6 +94,9 @@ func (p *Panel) statsRollup(ctx context.Context) {
 		now.Add(-minuteRetention).Unix(),
 		now.Add(-hourRetention).Unix()); err != nil {
 		p.log.Warn("очистка трафика", "error", err)
+	}
+	if err := p.st.PruneClientStats(ctx, now.Add(-clientStatRetention).Unix()); err != nil {
+		p.log.Warn("очистка срезов client_stat", "error", err)
 	}
 }
 
@@ -183,10 +189,14 @@ func (p *Panel) handleStatsTop(w http.ResponseWriter, r *http.Request) {
 			"tx_bytes": pnt.TxBytes,
 		})
 	}
-	var totalRx, totalTx int64
-	for _, pnt := range points {
-		totalRx += pnt.RxBytes
-		totalTx += pnt.TxBytes
+	// total_rx/total_tx — это весь трафик области, а не сумма top-N.
+	totalRx, totalTx, err := p.st.TrafficTotals(r.Context(), step, scope, from, to)
+	if err != nil {
+		p.log.Warn("не удалось посчитать общий трафик", "error", err)
+		for _, pnt := range points {
+			totalRx += pnt.RxBytes
+			totalTx += pnt.TxBytes
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"step":     step,

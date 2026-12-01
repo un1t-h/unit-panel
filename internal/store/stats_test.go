@@ -115,3 +115,59 @@ func TestTrafficPrune(t *testing.T) {
 		t.Fatalf("старая точка должна удалиться, осталось %d", len(series[1]))
 	}
 }
+
+func TestRollupTrafficKeepsFullBuckets(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(t)
+	base := TruncateBucket(time.Now(), StepHour)
+	for i := int64(0); i < 60; i++ {
+		if err := st.AddTraffic(ctx, StepMinute, ScopeClient, 1, base+i*60, 1, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Окно в последние 10 минут не должно оставить в часе только 10 минут.
+	if err := st.RollupTraffic(ctx, base+50*60, base+59*60+59); err != nil {
+		t.Fatal(err)
+	}
+	rx, _, err := st.TrafficTotal(ctx, StepHour, ScopeClient, 1, base, base+3599)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rx != 60 {
+		t.Fatalf("часовой агрегат затёрт частичным окном: rx=%d, ожидалось 60", rx)
+	}
+
+	// Следующее окно уже не включает час base — значение должно сохраниться.
+	if err := st.RollupTraffic(ctx, base+4*3600, base+4*3600+600); err != nil {
+		t.Fatal(err)
+	}
+	rx, _, _ = st.TrafficTotal(ctx, StepHour, ScopeClient, 1, base, base+3599)
+	if rx != 60 {
+		t.Fatalf("повторный rollup изменил закрытый час: rx=%d", rx)
+	}
+}
+
+func TestTrafficTotalsNotLimitedByTop(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(t)
+	base := TruncateBucket(time.Now(), StepHour)
+	_ = st.AddTraffic(ctx, StepMinute, ScopeClient, 1, base, 100, 10)
+	_ = st.AddTraffic(ctx, StepMinute, ScopeClient, 2, base, 200, 20)
+	_ = st.AddTraffic(ctx, StepMinute, ScopeClient, 3, base, 300, 30)
+
+	_, ids, err := st.TopTraffic(ctx, StepMinute, ScopeClient, base, base+3599, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 {
+		t.Fatalf("top должен вернуть одну запись: %v", ids)
+	}
+	rx, tx, err := st.TrafficTotals(ctx, StepMinute, ScopeClient, base, base+3599)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rx != 600 || tx != 60 {
+		t.Fatalf("общий итог должен учитывать все ref_id: rx=%d tx=%d", rx, tx)
+	}
+}
