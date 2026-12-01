@@ -129,6 +129,11 @@ func (p *Panel) probeExit(ctx context.Context, entryID int64, link *store.Link, 
 	if err := p.st.UpsertExitHealth(ctx, health); err != nil {
 		p.log.Debug("не удалось сохранить health выхода", "link", link.ID, "error", err)
 	}
+	// Успешный probe подтверждает, что звено работает: снимаем устаревший
+	// failed, оставшийся после неудачного первичного применения.
+	if health.Error == "" && link.State != store.LinkActive {
+		_ = p.st.SetLinkState(ctx, link.ID, store.LinkActive)
+	}
 	if err := p.st.AddExitSample(ctx, store.ExitSample{
 		LinkID: link.ID, At: health.CheckedAt, RTTMs: health.RTTMs,
 		DownloadKbps: health.DownloadKbps, CPUPercent: health.CPUPercent, Load1: health.Load1,
