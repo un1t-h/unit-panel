@@ -327,6 +327,22 @@ export type ClientExit = {
   assigned_at: string;
 };
 
+export type ClientProfileLive = {
+  profile_id: number;
+  client_id: number;
+  client_name: string;
+  label: string;
+  address: string;
+  node_id: number;
+  link_id: number;
+  online: boolean;
+  last_handshake: string;
+  rx_bytes: number;
+  tx_bytes: number;
+  rx_bps: number;
+  tx_bps: number;
+};
+
 export type ExitSample = {
   link_id: number;
   at: number;

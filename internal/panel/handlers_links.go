@@ -204,18 +204,59 @@ func (p *Panel) handleTopology(w http.ResponseWriter, r *http.Request) {
 	}
 	assignments, _ := p.st.ClientExits(r.Context())
 	assignOut := make([]map[string]any, 0, len(assignments))
+	assignmentByProfile := map[int64]store.ClientExit{}
 	for _, a := range assignments {
+		assignmentByProfile[a.ProfileID] = a
 		assignOut = append(assignOut, map[string]any{
 			"profile_id": a.ProfileID, "link_id": a.LinkID, "manual": a.Manual,
 			"reason": a.Reason, "assigned_at": unixToRFC(a.AssignedAt),
 		})
 	}
+
+	// Клиенты на графе: только активные профили входных узлов, которые
+	// реально привязаны к выходу активной цепочки.
+	activeByEntry := map[int64]*store.Chain{}
+	for i := range chains {
+		c := &chains[i]
+		if active := p.activeChainFor(r.Context(), c.EntryNodeID, chains); active != nil && active.ID == c.ID {
+			activeByEntry[c.EntryNodeID] = c
+		}
+	}
+	profiles, _ := p.st.ActiveClientProfiles(r.Context())
+	now := time.Now().Unix()
+	clientProfiles := make([]map[string]any, 0, len(profiles))
+	for _, prof := range profiles {
+		chain := activeByEntry[prof.NodeID]
+		if chain == nil {
+			continue
+		}
+		linkID := int64(0)
+		if a, ok := assignmentByProfile[prof.ProfileID]; ok && chainHasLink(chain, a.LinkID) {
+			linkID = a.LinkID
+		} else if len(chain.LinkIDs) > 0 {
+			linkID = chain.LinkIDs[0]
+		}
+		if linkID == 0 {
+			continue
+		}
+		online := prof.LastHandshake > 0 && now-prof.LastHandshake < 180
+		clientProfiles = append(clientProfiles, map[string]any{
+			"profile_id": prof.ProfileID, "client_id": prof.ClientID,
+			"client_name": prof.ClientName, "label": prof.Label,
+			"address": prof.Address, "node_id": prof.NodeID, "link_id": linkID,
+			"online": online, "last_handshake": unixToRFC(prof.LastHandshake),
+			"rx_bytes": prof.RxBytes, "tx_bytes": prof.TxBytes,
+			"rx_bps": prof.RxBps, "tx_bps": prof.TxBps,
+		})
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"nodes":        nodeViews,
-		"links":        links,
-		"chains":       chainViews,
-		"exit_health":  healthOut,
-		"client_exits": assignOut,
+		"nodes":           nodeViews,
+		"links":           links,
+		"chains":          chainViews,
+		"exit_health":     healthOut,
+		"client_exits":    assignOut,
+		"client_profiles": clientProfiles,
 	})
 }
 

@@ -17,9 +17,9 @@ import (
 const (
 	minuteRetention = 7 * 24 * time.Hour
 	hourRetention   = 90 * 24 * time.Hour
-	// client_stat нужен только для последнего среза профиля; старые строки
-	// удаляем, иначе таблица растёт на строку в минуту на каждый профиль.
-	clientStatRetention = 30 * 24 * time.Hour
+	// client_stat нужен для последних двух срезов профиля (скорость и статус);
+	// старые строки удаляем, иначе таблица растёт каждые 15 секунд.
+	clientStatRetention = 48 * time.Hour
 )
 
 // counterCache хранит последние абсолютные значения счётчиков, чтобы считать дельты
@@ -117,10 +117,11 @@ func (p *Panel) statsBackfill(ctx context.Context) {
 	p.log.Info("старая статистика пересчитана", "since", now.Add(-minuteRetention).UTC().Format(time.RFC3339))
 }
 
-// statsLoop собирает трафик клиентов каждую минуту и сворачивает раз в 10 минут.
+// statsLoop2 собирает статус/скорость клиентов каждые 15 секунд и
+// сворачивает трафик раз в 10 минут.
 func (p *Panel) statsLoop2(ctx context.Context) {
 	p.statsBackfill(ctx)
-	collect := time.NewTicker(time.Minute)
+	collect := time.NewTicker(15 * time.Second)
 	rollup := time.NewTicker(10 * time.Minute)
 	defer collect.Stop()
 	defer rollup.Stop()

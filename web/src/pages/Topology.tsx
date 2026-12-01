@@ -4,6 +4,7 @@ import {
   errorText,
   type ChainItem,
   type ClientExit,
+  type ClientProfileLive,
   type ExitHealth,
   type ExitSample,
   type LinkItem,
@@ -18,6 +19,7 @@ type Topology = {
   chains: ChainItem[];
   exit_health: ExitHealth[];
   client_exits: ClientExit[];
+  client_profiles: ClientProfileLive[];
 };
 
 type HistoryPeriod = '6h' | '24h';
@@ -31,6 +33,7 @@ export default function TopologyPage() {
     chains: [],
     exit_health: [],
     client_exits: [],
+    client_profiles: [],
   });
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
@@ -47,6 +50,7 @@ export default function TopologyPage() {
         chains: res.chains ?? [],
         exit_health: res.exit_health ?? [],
         client_exits: res.client_exits ?? [],
+        client_profiles: res.client_profiles ?? [],
       });
       setError('');
     } catch (e) {
@@ -114,19 +118,10 @@ export default function TopologyPage() {
           links={data.links}
           chains={data.chains}
           health={data.exit_health}
-          assignments={data.client_exits}
+          profiles={data.client_profiles}
           selectedLink={selectedLink}
           onSelectLink={setSelectedLink}
         />
-        {selectedLink !== null && (
-          <SelectedLink
-            link={data.links.find((l) => l.id === selectedLink)}
-            chain={data.chains.find((c) => c.links.includes(selectedLink))}
-            health={data.exit_health.find((h) => h.link_id === selectedLink)}
-            clients={data.client_exits.filter((a) => a.link_id === selectedLink).length}
-            onClear={() => setSelectedLink(null)}
-          />
-        )}
       </div>
 
       <div className="card">
@@ -269,52 +264,6 @@ function exportHistory(links: LinkItem[], samples: ExitSample[]) {
   URL.revokeObjectURL(url);
 }
 
-function SelectedLink({
-  link,
-  chain,
-  health,
-  clients,
-  onClear,
-}: {
-  link?: LinkItem;
-  chain?: ChainItem;
-  health?: ExitHealth;
-  clients: number;
-  onClear: () => void;
-}) {
-  if (!link) return null;
-  const meta = chain?.link_meta?.find((m) => m.link_id === link.id);
-  return (
-    <div className="graph-detail">
-      <div className="row between">
-        <div>
-          <strong>{link.name}</strong>
-          <div className="muted small mono">
-            {link.entry_name} → {link.exit_name} · {link.endpoint}
-          </div>
-        </div>
-        <button className="ghost small" onClick={onClear}>
-          {t('app.close')}
-        </button>
-      </div>
-      <div className="row gap wrap">
-        <span className={`badge ${health?.error ? 'error' : health ? 'ok' : 'info'}`}>
-          {health?.error ? t('topology.exit.down') : t('topology.graph_online')}
-        </span>
-        <span className="muted small">
-          {t('topology.exit.clients', { n: clients })}
-          {meta ? ` · ${t('topology.exit.weight')}: ${meta.weight}` : ''}
-        </span>
-        {health && !health.error && (
-          <span className="muted small">
-            {Math.round(health.download_kbps / 1000)} Mbps · {health.rtt_ms} ms · CPU{' '}
-            {Math.round(health.cpu_percent)}%
-          </span>
-        )}
-      </div>
-    </div>
-  );
-}
 
 function ExitChart({
   link,

@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import type { ChainItem, ClientExit, ExitHealth, LinkItem, NodeItem } from '../api';
+import type {
+  ChainItem,
+  ClientProfileLive,
+  ExitHealth,
+  LinkItem,
+  NodeItem,
+} from '../api';
 import { t } from '../i18n';
 
 type Props = {
@@ -8,14 +14,14 @@ type Props = {
   links: LinkItem[];
   chains: ChainItem[];
   health: ExitHealth[];
-  assignments: ClientExit[];
+  profiles: ClientProfileLive[];
   selectedLink?: number | null;
-  onSelectLink?: (linkID: number) => void;
+  onSelectLink?: (linkID: number | null) => void;
 };
 
 type GraphNode = {
   id: string;
-  kind: 'entry' | 'exit';
+  kind: 'entry' | 'exit' | 'client';
   label: string;
   sub: string;
   x: number;
@@ -24,22 +30,31 @@ type GraphNode = {
   online: boolean;
   links: number;
   clients: number;
+  profileID?: number;
+  linkID?: number;
+  nodeID?: number;
 };
 
 type GraphEdge = {
-  id: number;
-  link: LinkItem;
+  id: string;
+  numericID?: number;
+  kind: 'link' | 'client';
+  link?: LinkItem;
+  profile?: ClientProfileLive;
   source: string;
   target: string;
+  a: GraphNode;
+  b: GraphNode;
   active: boolean;
   down: boolean;
   weight: number;
   clients: number;
+  rateBps: number;
   health?: ExitHealth;
 };
 
-const W = 780;
-const H = 430;
+const W = 860;
+const H = 500;
 
 function hashJitter(id: string): number {
   let h = 2166136261;
@@ -50,68 +65,121 @@ function hashJitter(id: string): number {
   return (h >>> 0) / 4294967296;
 }
 
+function profileRate(p: ClientProfileLive): number {
+  return Math.max(0, p.rx_bps + p.tx_bps);
+}
+
+function speedLabel(bps: number): string {
+  if (!bps || bps <= 0) return '0';
+  const mbps = bps / 1_000_000;
+  if (mbps >= 1) return `${mbps.toFixed(mbps >= 10 ? 0 : 1)} Mbps`;
+  return `${(bps / 1000).toFixed(0)} Kbps`;
+}
+
 function buildGraph(
   nodes: NodeItem[],
   links: LinkItem[],
-  health: ExitHealth[],
-  assignments: ClientExit[],
-  activeLinks: Set<number>,
-  weights: Map<number, number>,
-): { nodes: GraphNode[]; edges: GraphEdge[] } {
-  const healthByLink = new Map(health.map((h) => [h.link_id, h]));
-  const countByLink = new Map<number, number>();
-  for (const a of assignments) countByLink.set(a.link_id, (countByLink.get(a.link_id) ?? 0) + 1);
-
+  profiles: ClientProfileLive[],
+): { nodes: GraphNode[]; edges: Omit<GraphEdge, 'a' | 'b'>[] } {
   const entries = nodes.filter((n) => links.some((l) => l.entry_node_id === n.id));
   const exits = nodes.filter((n) => links.some((l) => l.exit_node_id === n.id));
+  const online = profiles.filter((p) => p.online);
+  const linkByID = new Map(links.map((l) => [l.id, l]));
   const graphNodes: GraphNode[] = [];
   const add = (node: NodeItem, kind: 'entry' | 'exit', index: number, total: number) => {
     const linkCount = links.filter((l) =>
       kind === 'entry' ? l.entry_node_id === node.id : l.exit_node_id === node.id,
     ).length;
-    const clients = links
-      .filter((l) => kind === 'entry' ? l.entry_node_id === node.id : l.exit_node_id === node.id)
-      .reduce((n, l) => n + (countByLink.get(l.id) ?? 0), 0);
-    const jitter = hashJitter(`${kind}:${node.id}`) * 50 - 25;
-    const spread = total <= 1 ? 0 : (index - (total - 1) / 2) * 130;
+    const clients = kind === 'entry'
+      ? online.filter((p) => p.node_id === node.id).length
+      : online.filter((p) => {
+          const l = linkByID.get(p.link_id);
+          return l?.exit_node_id === node.id;
+        }).length;
+    const spread = total <= 1 ? 0 : (index - (total - 1) / 2) * 150;
+    const jitter = hashJitter(`${kind}:${node.id}`) * 34 - 17;
     graphNodes.push({
       id: `${kind}:${node.id}`,
       kind,
       label: node.name,
       sub: kind === 'entry' ? node.roles.join(' · ') : node.address,
-      x: (kind === 'entry' ? W * 0.25 : W * 0.75) + jitter * 0.4,
-      y: H / 2 + spread + jitter,
-      radius: kind === 'entry' ? 20 + Math.min(14, linkCount * 3.2) : 24 + Math.min(20, clients * 1.8 + linkCount * 2.2),
+      x: (kind === 'entry' ? W * 0.24 : W * 0.76) + jitter,
+      y: H / 2 + spread,
+      radius: kind === 'entry' ? 18 + Math.min(12, linkCount * 3) : 21 + Math.min(17, clients * 1.7 + linkCount * 1.8),
       online: node.online,
       links: linkCount,
       clients,
+      nodeID: node.id,
     });
   };
   entries.forEach((n, i) => add(n, 'entry', i, entries.length));
   exits.forEach((n, i) => add(n, 'exit', i, exits.length));
 
   const nodeByID = new Map(graphNodes.map((n) => [n.id, n]));
-  const edges: GraphEdge[] = [];
+  const edges: Omit<GraphEdge, 'a' | 'b'>[] = [];
   for (const l of links) {
     const source = `entry:${l.entry_node_id}`;
     const target = `exit:${l.exit_node_id}`;
     if (!nodeByID.has(source) || !nodeByID.has(target)) continue;
-    const h = healthByLink.get(l.id);
     edges.push({
-      id: l.id,
+      id: `link:${l.id}`,
+      numericID: l.id,
+      kind: 'link',
       link: l,
       source,
       target,
-      active: activeLinks.has(l.id),
-      down: !!h?.error,
-      weight: weights.get(l.id) ?? 1,
-      clients: countByLink.get(l.id) ?? 0,
-      health: h,
+      active: false,
+      down: false,
+      weight: 1,
+      clients: 0,
+      rateBps: 0,
     });
   }
 
-  // Простая force-симуляция: отталкивание узлов, пружины связей и гравитация.
-  for (let tick = 0; tick < 260; tick++) {
+  // Клиенты появляются только online и всегда висят на выходе своего link.
+  const byLink = new Map<number, number>();
+  for (const p of online) {
+    const link = linkByID.get(p.link_id);
+    if (!link) continue;
+    const target = `exit:${link.exit_node_id}`;
+    const exitNode = nodeByID.get(target);
+    if (!exitNode) continue;
+    const idx = byLink.get(link.id) ?? 0;
+    byLink.set(link.id, idx + 1);
+    const angle = (idx * 2.399 + hashJitter(`p:${p.profile_id}`) * 1.5) % (Math.PI * 2);
+    const dist = 105 + (idx % 3) * 24;
+    graphNodes.push({
+      id: `client:${p.profile_id}`,
+      kind: 'client',
+      label: p.label || p.client_name,
+      sub: p.address,
+      x: exitNode.x + Math.cos(angle) * dist,
+      y: exitNode.y + Math.sin(angle) * dist,
+      radius: 6.5 + Math.min(7, Math.log10(1 + profileRate(p)) * 1.9),
+      online: true,
+      links: 1,
+      clients: 1,
+      profileID: p.profile_id,
+      linkID: p.link_id,
+      nodeID: p.node_id,
+    });
+    edges.push({
+      id: `client:${p.profile_id}`,
+      kind: 'client',
+      profile: p,
+      link,
+      source: `client:${p.profile_id}`,
+      target,
+      active: false,
+      down: false,
+      weight: 1,
+      clients: 1,
+      rateBps: profileRate(p),
+    });
+  }
+
+  // Force-симуляция: клиенты притягиваются к своему выходу, выходы — к входу.
+  for (let tick = 0; tick < 220; tick++) {
     for (let i = 0; i < graphNodes.length; i++) {
       for (let j = i + 1; j < graphNodes.length; j++) {
         const a = graphNodes[i]!;
@@ -124,7 +192,7 @@ function buildGraph(
           dy = 1;
           dist = 1.414;
         }
-        const force = 30000 / (dist * dist);
+        const force = (a.kind === 'client' || b.kind === 'client' ? 7000 : 24000) / (dist * dist);
         const fx = (dx / dist) * force;
         const fy = (dy / dist) * force;
         a.x -= fx;
@@ -139,7 +207,8 @@ function buildGraph(
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const dist = Math.max(1, Math.hypot(dx, dy));
-      const force = (dist - 330) * 0.012;
+      const target = e.kind === 'client' ? 115 : 340;
+      const force = (dist - target) * (e.kind === 'client' ? 0.03 : 0.011);
       const fx = (dx / dist) * force;
       const fy = (dy / dist) * force;
       a.x += fx;
@@ -148,10 +217,10 @@ function buildGraph(
       b.y -= fy;
     }
     for (const n of graphNodes) {
-      n.x += (W / 2 - n.x) * 0.0009;
-      n.y += (H / 2 - n.y) * 0.0009;
-      n.x = Math.max(60, Math.min(W - 60, n.x));
-      n.y = Math.max(50, Math.min(H - 40, n.y));
+      n.x += (W / 2 - n.x) * 0.0007;
+      n.y += (H / 2 - n.y) * 0.0007;
+      n.x = Math.max(50, Math.min(W - 50, n.x));
+      n.y = Math.max(45, Math.min(H - 45, n.y));
     }
   }
   return { nodes: graphNodes, edges };
@@ -162,7 +231,7 @@ export default function TopologyGraph({
   links,
   chains,
   health,
-  assignments,
+  profiles,
   selectedLink,
   onSelectLink,
 }: Props) {
@@ -180,57 +249,82 @@ export default function TopologyGraph({
       '#' +
       nodes.map((n) => `${n.id}:${n.online}`).join('|') +
       '#' +
-      assignments.map((a) => `${a.link_id}`).join('|'),
-    [links, nodes, assignments],
+      profiles.filter((p) => p.online).map((p) => `${p.profile_id}:${p.link_id}`).join('|'),
+    [links, nodes, profiles],
   );
-  const initial = useMemo(
-    () => buildGraph(nodes, links, health, assignments, activeLinks, weights),
-    // layout пересчитывается только при изменении состава, не при каждом health-тике
+  const layout = useMemo(
+    () => buildGraph(nodes, links, profiles.filter((p) => p.online)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [signature],
   );
-  const [graphNodes, setGraphNodes] = useState<GraphNode[]>(initial.nodes);
+  const [graphNodes, setGraphNodes] = useState<GraphNode[]>(layout.nodes);
+  const nodesRef = useRef(graphNodes);
   const [hover, setHover] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
+  const [detail, setDetail] = useState<{ kind: 'node'; id: string } | { kind: 'link'; id: number } | null>(null);
   const [view, setView] = useState({ x: 0, y: 0, k: 1 });
   const drag = useRef<{ id: string; dx: number; dy: number } | null>(null);
   const pan = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const viewAnim = useRef<number | null>(null);
+  const layoutAnim = useRef<number | null>(null);
 
   useEffect(() => {
-    setGraphNodes(initial.nodes);
-    setHover(null);
-    setFocus(null);
-    setView({ x: 0, y: 0, k: 1 });
-  }, [initial]);
+    nodesRef.current = graphNodes;
+  }, [graphNodes]);
+
+  // Плавно переводим узлы в новые позиции при появлении/перепривязке клиентов.
+  useEffect(() => {
+    const from = nodesRef.current;
+    const to = layout.nodes;
+    if (layoutAnim.current) cancelAnimationFrame(layoutAnim.current);
+    const started = performance.now();
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - started) / 420);
+      const ease = 1 - Math.pow(1 - p, 3);
+      setGraphNodes(
+        to.map((n) => {
+          const prev = from.find((x) => x.id === n.id);
+          return prev
+            ? { ...n, x: prev.x + (n.x - prev.x) * ease, y: prev.y + (n.y - prev.y) * ease }
+            : n;
+        }),
+      );
+      if (p < 1) layoutAnim.current = requestAnimationFrame(tick);
+    };
+    layoutAnim.current = requestAnimationFrame(tick);
+    return () => {
+      if (layoutAnim.current) cancelAnimationFrame(layoutAnim.current);
+    };
+  }, [layout.nodes]);
 
   const edges = useMemo(() => {
     const byID = new Map(graphNodes.map((n) => [n.id, n]));
     const healthByLink = new Map(health.map((h) => [h.link_id, h]));
-    const countByLink = new Map<number, number>();
-    for (const a of assignments) countByLink.set(a.link_id, (countByLink.get(a.link_id) ?? 0) + 1);
-    const out: (GraphEdge & { a: GraphNode; b: GraphNode })[] = [];
-    for (const l of links) {
-      const a = byID.get(`entry:${l.entry_node_id}`);
-      const b = byID.get(`exit:${l.exit_node_id}`);
+    const current = new Map(profiles.map((p) => [p.profile_id, p]));
+    const out: GraphEdge[] = [];
+    for (const e of layout.edges) {
+      const a = byID.get(e.source);
+      const b = byID.get(e.target);
       if (!a || !b) continue;
-      const h = healthByLink.get(l.id);
+      const h = e.link ? healthByLink.get(e.link.id) : undefined;
+      const linkProfiles = e.link ? profiles.filter((p) => p.online && p.link_id === e.link!.id) : [];
       out.push({
-        id: l.id,
-        link: l,
-        source: a.id,
-        target: b.id,
+        ...e,
         a,
         b,
-        active: activeLinks.has(l.id),
+        active: e.link ? activeLinks.has(e.link.id) : false,
         down: !!h?.error,
-        weight: weights.get(l.id) ?? 1,
-        clients: countByLink.get(l.id) ?? 0,
+        weight: e.link ? (weights.get(e.link.id) ?? 1) : 1,
+        clients: linkProfiles.length,
+        rateBps: e.kind === 'client'
+          ? profileRate(current.get(e.profile!.profile_id) ?? e.profile!)
+          : linkProfiles.reduce((sum, p) => sum + profileRate(p), 0),
         health: h,
       });
     }
     return out;
-  }, [graphNodes, links, health, assignments, activeLinks, weights]);
+  }, [graphNodes, layout.edges, health, profiles, activeLinks, weights]);
 
   const connected = useMemo(() => {
     const id = hover ?? focus;
@@ -251,10 +345,57 @@ export default function TopologyGraph({
     return { x: (sx - view.x) / view.k, y: (sy - view.y) / view.k };
   };
 
+  const animateView = (target: { x: number; y: number; k: number }) => {
+    if (viewAnim.current) cancelAnimationFrame(viewAnim.current);
+    const from = view;
+    const started = performance.now();
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - started) / 380);
+      const ease = 1 - Math.pow(1 - p, 3);
+      setView({
+        x: from.x + (target.x - from.x) * ease,
+        y: from.y + (target.y - from.y) * ease,
+        k: from.k + (target.k - from.k) * ease,
+      });
+      if (p < 1) viewAnim.current = requestAnimationFrame(tick);
+    };
+    viewAnim.current = requestAnimationFrame(tick);
+  };
+
+  const focusNode = (n: GraphNode) => {
+    setFocus(n.id);
+    setDetail({ kind: 'node', id: n.id });
+    onSelectLink?.(null);
+    const k = 1.75;
+    animateView({ x: W / 2 - n.x * k, y: H / 2 - n.y * k, k });
+  };
+
+  const focusLink = (e: GraphEdge) => {
+    if (!e.link) return;
+    setFocus(null);
+    setDetail({ kind: 'link', id: e.link.id });
+    onSelectLink?.(e.link.id);
+    const mx = (e.a.x + e.b.x) / 2;
+    const my = (e.a.y + e.b.y) / 2;
+    const k = 1.45;
+    animateView({ x: W / 2 - mx * k, y: H / 2 - my * k, k });
+  };
+
+  const resetView = () => {
+    setFocus(null);
+    setDetail(null);
+    onSelectLink?.(null);
+    animateView({ x: 0, y: 0, k: 1 });
+  };
+
   const startPan = (e: ReactPointerEvent<SVGSVGElement>) => {
     if (drag.current) return;
     pan.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* pointer capture не обязателен */
+    }
   };
 
   const movePan = (e: ReactPointerEvent<Element>) => {
@@ -304,9 +445,22 @@ export default function TopologyGraph({
     } catch {
       /* некоторые браузеры не дают capture на SVG-группе */
     }
-    setFocus(node.id);
   };
 
+  const nodeSpeed = (n: GraphNode): number => {
+    if (n.kind === 'client') {
+      const p = profiles.find((x) => x.profile_id === n.profileID);
+      return p ? profileRate(p) : 0;
+    }
+    if (n.kind === 'entry') {
+      return profiles.filter((p) => p.online && p.node_id === n.nodeID).reduce((s, p) => s + profileRate(p), 0);
+    }
+    const exitLinks = new Set(links.filter((l) => l.exit_node_id === n.nodeID).map((l) => l.id));
+    return profiles.filter((p) => p.online && exitLinks.has(p.link_id)).reduce((s, p) => s + profileRate(p), 0);
+  };
+
+  const detailNode = detail?.kind === 'node' ? graphNodes.find((n) => n.id === detail.id) : undefined;
+  const detailLink = detail?.kind === 'link' ? edges.find((e) => e.link?.id === detail.id) : undefined;
 
   if (links.length === 0) {
     return <p className="muted">{t('topology.graph_empty')}</p>;
@@ -321,23 +475,45 @@ export default function TopologyGraph({
         <div className="row gap">
           <button
             className="ghost small"
-            onClick={() => setView((v) => ({ ...v, k: Math.min(2.6, v.k * 1.15) }))}
+            onClick={() => animateView({ ...view, k: Math.min(2.8, view.k * 1.18) })}
             aria-label={t('topology.graph_zoom_in')}
           >
             +
           </button>
           <button
             className="ghost small"
-            onClick={() => setView((v) => ({ ...v, k: Math.max(0.45, v.k / 1.15) }))}
+            onClick={() => animateView({ ...view, k: Math.max(0.4, view.k / 1.18) })}
             aria-label={t('topology.graph_zoom_out')}
           >
             −
           </button>
-          <button className="ghost small" onClick={() => setView({ x: 0, y: 0, k: 1 })}>
+          <button className="ghost small" onClick={resetView}>
             {t('topology.graph_reset')}
           </button>
         </div>
       </div>
+
+      {detailNode && (
+        <GraphPopover title={detailNode.label} onClose={resetView}>
+          {detailNode.kind === 'client' ? (
+            <ClientDetails profile={profiles.find((p) => p.profile_id === detailNode.profileID)} />
+          ) : (
+            <NodeDetails
+              node={detailNode}
+              nodes={nodes}
+              links={links}
+              health={health}
+              speed={nodeSpeed(detailNode)}
+            />
+          )}
+        </GraphPopover>
+      )}
+      {detailLink && detailLink.link && (
+        <GraphPopover title={detailLink.link.name} onClose={resetView}>
+          <LinkDetails edge={detailLink} clients={detailLink.clients} />
+        </GraphPopover>
+      )}
+
       <svg
         ref={svgRef}
         className="obsidian-graph"
@@ -348,6 +524,9 @@ export default function TopologyGraph({
         onPointerMove={movePan}
         onPointerUp={endPointer}
         onPointerCancel={endPointer}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) resetView();
+        }}
       >
         <defs>
           <filter id="node-glow" x="-80%" y="-80%" width="260%" height="260%">
@@ -372,29 +551,46 @@ export default function TopologyGraph({
             <stop offset="55%" stopColor="#ef6c75" />
             <stop offset="100%" stopColor="#8e2f38" />
           </radialGradient>
+          <radialGradient id="client-fill" cx="35%" cy="30%" r="80%">
+            <stop offset="0%" stopColor="#eef4ff" />
+            <stop offset="60%" stopColor="#a9bddb" />
+            <stop offset="100%" stopColor="#667894" />
+          </radialGradient>
         </defs>
+        <rect
+          width={W}
+          height={H}
+          fill="transparent"
+          onClick={(e) => {
+            e.stopPropagation();
+            resetView();
+          }}
+        />
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
           {edges.map((e) => {
             const dim =
               (connected && !connected.has(e.source) && !connected.has(e.target)) ||
-              (selectedLink !== null && selectedLink !== undefined && selectedLink !== e.id);
+              (selectedLink !== null && selectedLink !== undefined && e.kind === 'link' && selectedLink !== e.link?.id);
             const stroke = e.down
               ? '#ef6c75'
-              : selectedLink === e.id
-                ? '#b9d9ff'
-                : e.active
-                  ? '#4895ef'
-                  : '#58657a';
+              : selectedLink !== null && e.kind === 'link' && selectedLink === e.link?.id
+                ? '#d8e8ff'
+                : e.kind === 'client'
+                  ? '#8195b0'
+                  : e.active
+                    ? '#4895ef'
+                    : '#58657a';
             const mx = (e.a.x + e.b.x) / 2;
-            const my = (e.a.y + e.b.y) / 2 + 12;
+            const my = (e.a.y + e.b.y) / 2 + (e.kind === 'link' ? 12 : 0);
+            const rate = e.rateBps;
             return (
               <g
                 key={e.id}
-                className="obsidian-edge"
-                opacity={dim ? 0.12 : selectedLink === e.id ? 1 : 0.52}
+                className={`obsidian-edge ${e.kind}`}
+                opacity={dim ? 0.1 : e.kind === 'client' ? 0.55 : 0.62}
                 onClick={(ev) => {
                   ev.stopPropagation();
-                  onSelectLink?.(e.id);
+                  focusLink(e);
                 }}
                 onPointerDown={(ev) => ev.stopPropagation()}
               >
@@ -402,28 +598,35 @@ export default function TopologyGraph({
                   d={`M ${e.a.x} ${e.a.y} Q ${mx} ${my} ${e.b.x} ${e.b.y}`}
                   fill="none"
                   stroke={stroke}
-                  strokeWidth={e.active ? 2.4 : 1.2 + Math.min(3, e.weight * 0.3)}
-                  strokeDasharray={e.active ? '7 7' : undefined}
-                  className={e.active && !e.down ? 'obsidian-flow' : undefined}
+                  strokeWidth={e.kind === 'client' ? 0.9 : e.active ? 2.4 : 1.2 + Math.min(3, e.weight * 0.3)}
+                  strokeDasharray={e.kind === 'client' ? '2 4' : e.active ? '7 7' : undefined}
+                  className={e.kind === 'client' && rate > 0 ? 'obsidian-flow' : e.active && !e.down ? 'obsidian-flow' : undefined}
                 />
-                <circle cx={mx} cy={my} r="2" fill={stroke} opacity="0.7" />
+                {e.kind === 'link' && (
+                  <text x={mx} y={my - 7} textAnchor="middle" className="graph-edge-label">
+                    {rate > 0 ? speedLabel(rate) : e.health ? `${Math.round(e.health.download_kbps / 1000)} Mbps` : '—'}
+                  </text>
+                )}
                 <title>
-                  {e.link.name} · {t('topology.graph_link', { clients: e.clients })}
-                  {e.down ? ` · ${t('topology.exit.down')}` : e.health ? ` · ${Math.round(e.health.download_kbps / 1000)} Mbps` : ''}
+                  {e.kind === 'client'
+                    ? `${e.profile?.client_name} · ${speedLabel(rate)}`
+                    : `${e.link?.name} · ${t('topology.graph_link', { clients: e.clients })} · ${speedLabel(rate)}`}
                 </title>
               </g>
             );
           })}
           {graphNodes.map((n) => {
             const dim = connected ? !connected.has(n.id) : false;
+            const speed = nodeSpeed(n);
+            const down = n.kind === 'exit' && edges.some((e) => e.kind === 'link' && e.target === n.id && e.down);
             const fill = n.kind === 'exit'
-              ? (edges.some((e) => e.target === n.id && e.down) ? 'url(#exit-down)' : 'url(#exit-fill)')
-              : 'url(#entry-fill)';
+              ? down ? 'url(#exit-down)' : 'url(#exit-fill)'
+              : n.kind === 'entry' ? 'url(#entry-fill)' : 'url(#client-fill)';
             return (
               <g
                 key={n.id}
                 className={`obsidian-node ${n.kind} ${n.online ? '' : 'offline'} ${focus === n.id ? 'focused' : ''}`}
-                opacity={dim ? 0.18 : 1}
+                opacity={dim ? 0.16 : 1}
                 transform={`translate(${n.x} ${n.y})`}
                 onPointerDown={(e) => startNodeDrag(e, n)}
                 onPointerMove={movePan}
@@ -438,40 +641,140 @@ export default function TopologyGraph({
                 onPointerLeave={() => setHover(null)}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setFocus(focus === n.id ? null : n.id);
+                  focusNode(n);
                 }}
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') setFocus(focus === n.id ? null : n.id);
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    focusNode(n);
+                  }
                 }}
               >
-                <circle r={n.radius + 16} fill={fill} opacity="0.09" />
+                <circle r={n.radius + (n.kind === 'client' ? 8 : 15)} fill={fill} opacity="0.09" />
                 <circle r={n.radius} fill={fill} filter="url(#node-glow)" className="node-core" />
                 <circle r={n.radius} fill="none" stroke="#dfe8f5" strokeOpacity="0.35" />
-                <text y={n.radius + 20} textAnchor="middle" className="obsidian-label">
+                <text y={n.radius + (n.kind === 'client' ? 14 : 19)} textAnchor="middle" className="obsidian-label">
                   {n.label}
                 </text>
-                {(hover === n.id || focus === n.id) && (
-                  <text y={n.radius + 35} textAnchor="middle" className="obsidian-sub">
-                    {n.kind === 'exit' ? t('topology.graph_exit_load', { n: n.clients }) : n.sub}
-                  </text>
-                )}
+                <text y={n.radius + (n.kind === 'client' ? 25 : 33)} textAnchor="middle" className="obsidian-sub">
+                  {speedLabel(speed)}
+                  {n.kind === 'client' ? '' : ` · ${t('topology.graph_exit_load', { n: n.clients })}`}
+                </text>
                 <title>
-                  {n.kind === 'entry' ? 'entry' : 'exit'} · {n.label} · {n.online ? t('topology.graph_online') : t('topology.graph_offline')}
+                  {n.kind} · {n.label} · {speedLabel(speed)}
                 </title>
               </g>
             );
           })}
         </g>
       </svg>
+
       <div className="obsidian-legend">
         <span><i className="legend-node entry" /> {t('topology.graph_entry')}</span>
         <span><i className="legend-node exit" /> {t('topology.graph_exit')}</span>
+        <span><i className="legend-node client" /> {t('topology.graph_client')}</span>
         <span><i className="legend-line active" /> {t('topology.graph_active')}</span>
         <span><i className="legend-line down" /> {t('topology.graph_down')}</span>
         <span className="muted">{t('topology.graph_obsidian_hint')}</span>
       </div>
+    </div>
+  );
+}
+
+function GraphPopover({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="graph-popover" onClick={(e) => e.stopPropagation()}>
+      <div className="row between">
+        <strong>{title}</strong>
+        <button className="ghost small" onClick={onClose} aria-label={t('app.close')}>
+          ✕
+        </button>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function NodeDetails({
+  node,
+  nodes,
+  links,
+  health,
+  speed,
+}: {
+  node: GraphNode;
+  nodes: NodeItem[];
+  links: LinkItem[];
+  health: ExitHealth[];
+  speed: number;
+}) {
+  const src = nodes.find((n) => n.id === node.nodeID);
+  const related = links.filter((l) =>
+    node.kind === 'entry' ? l.entry_node_id === node.nodeID : l.exit_node_id === node.nodeID,
+  );
+  const relatedHealth = related.map((l) => health.find((h) => h.link_id === l.id)).filter(Boolean) as ExitHealth[];
+  return (
+    <div className="graph-detail-list">
+      <div><span>{t('topology.graph_type')}</span><strong>{node.kind === 'entry' ? t('topology.graph_entry') : t('topology.graph_exit')}</strong></div>
+      <div><span>{t('topology.graph_state')}</span><strong>{node.online ? t('topology.graph_online') : t('topology.graph_offline')}</strong></div>
+      {src && <div><span>{t('topology.graph_address')}</span><strong className="mono">{src.address}</strong></div>}
+      <div><span>{t('topology.graph_speed')}</span><strong>{speedLabel(speed)}</strong></div>
+      <div><span>{t('topology.graph_clients')}</span><strong>{node.clients}</strong></div>
+      <div><span>{t('topology.graph_links')}</span><strong>{related.length}</strong></div>
+      {relatedHealth[0] && (
+        <>
+          <div><span>{t('topology.graph_probe')}</span><strong>{Math.round(relatedHealth[0].download_kbps / 1000)} Mbps · {relatedHealth[0].rtt_ms} ms</strong></div>
+          <div><span>CPU / load</span><strong>{Math.round(relatedHealth[0].cpu_percent)}% · {relatedHealth[0].load1.toFixed(2)}</strong></div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function ClientDetails({ profile }: { profile?: ClientProfileLive }) {
+  if (!profile) return <p className="muted">{t('topology.graph_client_gone')}</p>;
+  return (
+    <div className="graph-detail-list">
+      <div><span>{t('clients.name')}</span><strong>{profile.client_name}</strong></div>
+      {profile.label && <div><span>{t('clients.profile_label')}</span><strong>{profile.label}</strong></div>}
+      <div><span>{t('topology.graph_address')}</span><strong className="mono">{profile.address}</strong></div>
+      <div><span>{t('topology.graph_state')}</span><strong>{profile.online ? t('stats.online_now') : t('stats.offline_now')}</strong></div>
+      <div><span>{t('topology.graph_speed')}</span><strong>{speedLabel(profileRate(profile))}</strong></div>
+      <div><span>RX / TX</span><strong>{speedLabel(profile.rx_bps)} / {speedLabel(profile.tx_bps)}</strong></div>
+      {profile.last_handshake && (
+        <div><span>{t('stats.handshake')}</span><strong>{new Date(profile.last_handshake).toLocaleString()}</strong></div>
+      )}
+    </div>
+  );
+}
+
+function LinkDetails({ edge, clients }: { edge: GraphEdge; clients: number }) {
+  const l = edge.link!;
+  return (
+    <div className="graph-detail-list">
+      <div><span>{t('topology.graph_path')}</span><strong>{l.entry_name} → {l.exit_name}</strong></div>
+      <div><span>{t('topology.graph_state')}</span><strong>{edge.down ? t('topology.exit.down') : l.state}</strong></div>
+      <div><span>{t('topology.graph_speed')}</span><strong>{speedLabel(edge.rateBps)}</strong></div>
+      <div><span>{t('topology.graph_clients')}</span><strong>{clients}</strong></div>
+      <div><span>{t('topology.graph_weight')}</span><strong>{edge.weight}</strong></div>
+      {edge.health && (
+        <>
+          <div><span>{t('topology.graph_probe')}</span><strong>{Math.round(edge.health.download_kbps / 1000)} Mbps · {edge.health.rtt_ms} ms</strong></div>
+          <div><span>CPU / load</span><strong>{Math.round(edge.health.cpu_percent)}% · {edge.health.load1.toFixed(2)}</strong></div>
+        </>
+      )}
+      <div><span>{t('topology.graph_endpoint')}</span><strong className="mono">{l.endpoint}</strong></div>
+      {edge.down && <p className="error small">{edge.health?.error}</p>}
     </div>
   );
 }
