@@ -84,9 +84,6 @@ export default function Layout({ page, onNavigate, me, onLogout, children }: Pro
             <strong className="page-title">{pageTitles[page]}</strong>
             <span className="dot" />
             <span className="muted topbar-user">{me.username}</span>
-            <span className="muted topbar-recovery">
-              {t('overview.recovery_left')}: {me.recovery_codes_left}
-            </span>
           </div>
           <div className="topbar-right">
             <label className="theme-select">
