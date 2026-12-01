@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { ChainItem, ClientExit, ExitHealth, LinkItem, NodeItem } from '../api';
 import { t } from '../i18n';
 
@@ -307,18 +307,6 @@ export default function TopologyGraph({
     setFocus(node.id);
   };
 
-  const zoom = (e: ReactWheelEvent<SVGSVGElement>) => {
-    e.preventDefault();
-    const rect = svgRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const px = ((e.clientX - rect.left) / rect.width) * W;
-    const py = ((e.clientY - rect.top) / rect.height) * H;
-    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-    const k = Math.max(0.45, Math.min(2.6, view.k * factor));
-    const gx = (px - view.x) / view.k;
-    const gy = (py - view.y) / view.k;
-    setView({ k, x: px - gx * k, y: py - gy * k });
-  };
 
   if (links.length === 0) {
     return <p className="muted">{t('topology.graph_empty')}</p>;
@@ -360,7 +348,6 @@ export default function TopologyGraph({
         onPointerMove={movePan}
         onPointerUp={endPointer}
         onPointerCancel={endPointer}
-        onWheel={zoom}
       >
         <defs>
           <filter id="node-glow" x="-80%" y="-80%" width="260%" height="260%">

@@ -285,7 +285,7 @@ const ru = {
   'topology.graph_active': 'активная цепочка',
   'topology.graph_down': 'выход недоступен',
   'topology.graph_hint': 'Толщина линии — вес выхода; пунктир — активный трафик.',
-  'topology.graph_live_hint': 'перетаскивайте узлы · колесо — масштаб',
+  'topology.graph_live_hint': 'перетаскивайте узлы · масштаб кнопками + / −',
   'topology.graph_zoom_in': 'Приблизить',
   'topology.graph_zoom_out': 'Отдалить',
   'topology.graph_reset': 'Сброс',
