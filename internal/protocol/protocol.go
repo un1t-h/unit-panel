@@ -134,6 +134,8 @@ type ExitProbeArgs struct {
 	Mark       int    `json:"mark"`
 	URL        string `json:"url"`
 	TimeoutSec int    `json:"timeout_sec"`
+	// RTTOnly проверяет только TCP-доступность, без скачивания.
+	RTTOnly bool `json:"rtt_only,omitempty"`
 }
 
 // ExitProbeData — результат проверки выхода.

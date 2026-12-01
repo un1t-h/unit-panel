@@ -71,6 +71,9 @@ func (a *Agent) probeExit(ctx context.Context, args protocol.ExitProbeArgs) prot
 	}
 	data.RTTMs = int(time.Since(start).Milliseconds())
 	_ = conn.Close()
+	if args.RTTOnly {
+		return probeResult(data)
+	}
 
 	transport := &http.Transport{
 		DialContext:           dialer.DialContext,

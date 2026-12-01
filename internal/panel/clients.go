@@ -248,6 +248,7 @@ func (p *Panel) RevokeProfile(ctx context.Context, profileID int64) error {
 	if err := p.st.RevokeProfile(ctx, profileID); err != nil {
 		return err
 	}
+	_ = p.st.ClearClientExit(ctx, profileID)
 	if _, err := p.ApplyNode(ctx, prof.NodeID); err != nil {
 		return fmt.Errorf("профиль отозван, но узел не обновился: %w", err)
 	}

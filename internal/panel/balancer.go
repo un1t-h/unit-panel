@@ -12,32 +12,41 @@ import (
 
 const (
 	balanceInterval = 60 * time.Second
-	exitHealthTTL   = 5 * time.Minute
+	// Полная проверка скорости идёт реже, чем проверка доступности:
+	// 512 КБ на выход раз в 5 минут вместо 1 МБ каждую минуту.
+	fullProbeInterval = 5 * time.Minute
+	fullProbeURL      = "https://speed.cloudflare.com/__down?bytes=524288"
+	exitHealthTTL     = 15 * time.Minute
 	// Минимум, ниже которого измеренная скорость считается шумом.
 	minExitKbps = 2000.0
 )
 
-// startBalancer периодически измеряет выходы и распределяет клиентов.
+// startBalancer периодически проверяет выходы и распределяет клиентов.
 func (p *Panel) startBalancer(ctx context.Context) {
 	go func() {
-		p.probeExitsOnce(ctx)
+		p.probeExitsOnce(ctx, true)
 		p.balanceOnce(ctx)
 		ticker := time.NewTicker(balanceInterval)
 		defer ticker.Stop()
+		lastFull := time.Now()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				p.probeExitsOnce(ctx)
+				full := time.Since(lastFull) >= fullProbeInterval
+				if full {
+					lastFull = time.Now()
+				}
+				p.probeExitsOnce(ctx, full)
 				p.balanceOnce(ctx)
 			}
 		}
 	}()
 }
 
-// probeExitsOnce измеряет скорость каждого выхода активных цепочек.
-func (p *Panel) probeExitsOnce(ctx context.Context) {
+// probeExitsOnce измеряет доступность (и при full — скорость) выходов.
+func (p *Panel) probeExitsOnce(ctx context.Context, full bool) {
 	chains, err := p.st.Chains(ctx)
 	if err != nil {
 		return
@@ -60,23 +69,43 @@ func (p *Panel) probeExitsOnce(ctx context.Context) {
 			if err != nil {
 				continue
 			}
-			p.probeExit(ctx, chain.EntryNodeID, link)
+			p.probeExit(ctx, chain.EntryNodeID, link, full)
 		}
 	}
 }
 
-func (p *Panel) probeExit(ctx context.Context, entryID int64, link *store.Link) {
+func (p *Panel) probeExit(ctx context.Context, entryID int64, link *store.Link, full bool) {
+	// При быстрой проверке сохраняем последнюю измеренную скорость.
+	var previous *store.ExitHealth
+	if !full {
+		if h, err := p.st.ExitHealth(ctx, link.ID); err == nil {
+			previous = h
+		}
+	}
 	health := store.ExitHealth{LinkID: link.ID}
+	if previous != nil {
+		health.DownloadKbps = previous.DownloadKbps
+		health.UploadKbps = previous.UploadKbps
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	args := protocol.ExitProbeArgs{Mark: exitMark(link.ID), TimeoutSec: 20}
+	args := protocol.ExitProbeArgs{
+		Mark:       exitMark(link.ID),
+		TimeoutSec: 20,
+		RTTOnly:    !full,
+	}
+	if full {
+		args.URL = fullProbeURL
+	}
 	res, err := p.hub.call(probeCtx, entryID, protocol.CmdExitProbe, args, 30*time.Second)
 	var data protocol.ExitProbeData
 	if len(res.Data) > 0 {
 		_ = json.Unmarshal(res.Data, &data)
 	}
 	health.RTTMs = data.RTTMs
-	health.DownloadKbps = data.DownloadKbps
+	if full && data.DownloadKbps > 0 {
+		health.DownloadKbps = data.DownloadKbps
+	}
 	if err != nil {
 		health.Error = err.Error()
 	} else if data.Error != "" {
@@ -220,18 +249,21 @@ func (p *Panel) balanceChain(ctx context.Context, chain *store.Chain) bool {
 	if err != nil {
 		return false
 	}
+	active := make(map[int64]bool, len(profiles))
+	for _, prof := range profiles {
+		active[prof.ID] = true
+	}
 	byProfile := map[int64]store.ClientExit{}
+	counts := map[int64]int{}
 	for _, a := range assignments {
+		if !active[a.ProfileID] {
+			continue
+		}
 		byProfile[a.ProfileID] = a
+		counts[a.LinkID]++
 	}
 
 	changed := false
-	counts := map[int64]int{}
-	for _, prof := range profiles {
-		if a, ok := byProfile[prof.ID]; ok {
-			counts[a.LinkID]++
-		}
-	}
 
 	// 1. Новые клиенты и клиенты упавших выходов.
 	for _, prof := range profiles {
@@ -361,9 +393,17 @@ func (p *Panel) assignNewProfile(ctx context.Context, prof *store.Profile) {
 	}
 	cands := p.exitCandidates(ctx, chain)
 	counts := map[int64]int{}
-	if all, err := p.st.ClientExits(ctx); err == nil {
-		for _, a := range all {
-			counts[a.LinkID]++
+	if profiles, err := p.st.ActiveProfilesByNodeEnabled(ctx, prof.NodeID); err == nil {
+		active := make(map[int64]bool, len(profiles))
+		for _, p := range profiles {
+			active[p.ID] = true
+		}
+		if all, err := p.st.ClientExits(ctx); err == nil {
+			for _, a := range all {
+				if active[a.ProfileID] {
+					counts[a.LinkID]++
+				}
+			}
 		}
 	}
 	best := pickExit(cands, counts)
