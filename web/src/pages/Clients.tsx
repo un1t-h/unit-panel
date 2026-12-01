@@ -540,18 +540,19 @@ function ProfileRow({
       ) : (
         <span />
       )}
-      <details
-        className={`profile-menu ${menuUp ? 'up' : ''}`}
-        ref={menuRef}
-        onToggle={() => {
-          const el = menuRef.current;
-          if (!el?.open) return;
-          // У нижнего края окна раскрываем меню вверх, чтобы оно не уходило
-          // за пределы viewport.
-          setMenuUp(window.innerHeight - el.getBoundingClientRect().bottom < 220);
-        }}
-      >
-        <summary aria-label={t('clients.actions')}>⋯</summary>
+      <details className={`profile-menu ${menuUp ? 'up' : ''}`} ref={menuRef}>
+        <summary
+          aria-label={t('clients.actions')}
+          onClick={() => {
+            const el = menuRef.current;
+            if (!el || el.open) return;
+            // У нижнего края окна раскрываем меню вверх, чтобы оно не уходило
+            // за пределы viewport.
+            setMenuUp(window.innerHeight - el.getBoundingClientRect().bottom < 220);
+          }}
+        >
+          ⋯
+        </summary>
         <div className="profile-menu-panel">
           <button className="ghost small" onClick={onRename}>
             {t('clients.rename')}
