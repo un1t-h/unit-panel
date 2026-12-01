@@ -14,7 +14,7 @@
 
 - Любое изменение на сервере — только после бэкапа: бинарник агента, `applied.json`, nft-ruleset, `ip rule`, состояние агента, compose/Dockerfile.
 - Никаких изменений SSH, файрвола, маршрутов хоста и панели без отдельного подтверждения.
-- Тестирование — сначала `unit-s` (вход), затем `unit-SW`/`unit-NL` (выходы). После каждого шага — проверка: SSH, панель `:8443`, агент `:8444`, VPN-клиенты, `curl` direct/proxy.
+- Тестирование — сначала `entry-node` (вход), затем `exit-node-1`/`exit-node-2` (выходы). После каждого шага — проверка: SSH, панель `:8443`, агент `:8444`, VPN-клиенты, `curl` direct/proxy.
 - Откат — одной командой/скриптом; старый контейнер/образ сохраняется.
 - Не трогать чужие nft-таблицы (`f2b-table`, `ip nat/filter`), только `inet vpnpanel` и правила с нашими pref.
 - Секреты не печатать в логи/вывод; конфиги только с redaction.
@@ -26,7 +26,7 @@
 - Снять и сохранить на каждом узле: `docker ps`, `docker inspect`, `ip rule`, `ip route`, `nft list table inet vpnpanel`, `applied.json`, `agent/state`, версии.
 - Собрать тестовую матрицу: direct RU (2ip.ru), direct game, proxy (ifconfig.me), DNS, panel, SSH, agent, client handshake.
 - Подготовить скрипты `scripts/backup-node-state.sh` и `scripts/rollback-node.sh` (в репозитории).
-- Зафиксировать текущие IP/роли: unit-s — вход/панель, unit-SW/NL — выходы.
+- Зафиксировать текущие IP/роли: entry-node — вход/панель, exit-node-1/NL — выходы.
 
 **Приёмка:** состояние восстанавливается из бэкапа; тестовая матрица даёт ожидаемые (или известные плохие) результаты.
 
@@ -65,7 +65,7 @@
 **Работа:**
 - `internal/agent/routing.go`: новые константы, `renderRouting`, `applyRouting`, `setTunnelDown`, `setPolicyRules`, `setFailOpenRule`; тесты на рендер.
 - `internal/panel/routing.go`: `VPNSubnet` из AWG-сервиса.
-- Проверка на unit-s: `ip rule`, `nft` chain, `ip route get ... mark`, host `curl` (direct), клиент direct/proxy, SSH/panel/agent.
+- Проверка на entry-node: `ip rule`, `nft` chain, `ip route get ... mark`, host `curl` (direct), клиент direct/proxy, SSH/panel/agent.
 - Откат: старый агентский образ/бинарник и сохранённый ruleset.
 
 **Приёмка:** RU/direct-сайты с клиента видят домашний IP; proxy-сайты — IP выхода; SSH/панель/агент не рвутся; fail-closed/fail-open работают.
@@ -94,7 +94,7 @@
 - Failover: при 3 неудачах выхода — переназначить клиентов на здоровые; вернуть при восстановлении (если не manual).
 - UI: тумблер «Балансировка», веса/приоритеты, текущая нагрузка, закрепление клиента за выходом.
 
-**Приёмка:** два выхода на unit-SW/NL; распределение клиентов; падение одного выхода; возврат; отсутствие утечек direct-трафика; метрики в UI.
+**Приёмка:** два выхода на exit-node-1/NL; распределение клиентов; падение одного выхода; возврат; отсутствие утечек direct-трафика; метрики в UI.
 
 ### Phase 4. GUI redesign (7–10 дней)
 
@@ -133,7 +133,7 @@
 
 ## 4. Тестовая матрица
 
-| Сценарий | unit-s | unit-SW | unit-NL |
+| Сценарий | entry-node | exit-node-1 | exit-node-2 |
 |---|---|---|---|
 | SSH/панель/агент | да | да | да |
 | AWG handshake | да | — | — |
@@ -163,7 +163,7 @@
 - GUI проходит 360/768/1440, real-time графики и граф, все действия доступны.
 - Нет регрессий SSH/панели/агента; есть rollback и документация.
 
-## 7. Live-статус routing v2 (unit-s)
+## 7. Live-статус routing v2 (entry-node)
 
 **2026-12-01 07:15 UTC.**
 
@@ -172,10 +172,10 @@
 - Бэкап: `/opt/vpnpanel/backups-routing/<TS>/` (`vpnpanel.old`, `state`, `applied.json`, `nft.rules`, `ip.rule`, `table880.route`, `agent-container.json`, `vpnpanel.db.bak`).
 - `ip rule`: `30689 fwmark 0 -> main`, `30690 fwmark 0x2 -> main`, `30691 fwmark 0x1 -> 880`.
 - `nft vpn_mark`: direct-сеты -> `0x2`, proxy -> `0x1`, `iifname tt0`/VPN subnet -> `0x2`, `vpn_out` весь -> `0x2`.
-- Host `curl https://ifconfig.me` -> `37.195.137.23` (домашний IP), туннель не задействован.
-- Synthetic client `10.66.1.251`:
-  - proxy `ifconfig.me` -> `176.124.202.79`, conntrack reply через `172.16.219.2` (TT);
-  - direct `2ip.ru` IP -> conntrack reply через `192.168.0.143` (main, домашний выход);
+- Host `curl https://ifconfig.me` -> `203.0.113.10` (домашний IP), туннель не задействован.
+- Synthetic client `10.66.1.200`:
+  - proxy `ifconfig.me` -> `198.51.100.20`, conntrack reply через `172.16.0.2` (TT);
+  - direct `2ip.ru` IP -> conntrack reply через `192.168.0.10` (main, домашний выход);
   - DNS через `10.66.1.1` резолвит оба домена, dyn_direct4/dyn_proxy4 пополняются.
 - Реальный клиент `10.66.1.4` остался на связи, handshake и transfer растут.
 - SSH, панель `/api/health`, агент — в порядке.
