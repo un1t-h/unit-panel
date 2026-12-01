@@ -8,6 +8,7 @@ export default function Nodes(_props: Props) {
   const [nodes, setNodes] = useState<NodeItem[]>([]);
   const [error, setError] = useState('');
   const [wizard, setWizard] = useState(false);
+  const [query, setQuery] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -24,6 +25,17 @@ export default function Nodes(_props: Props) {
     const id = window.setInterval(() => void load(), 10000);
     return () => window.clearInterval(id);
   }, [load]);
+
+  const visibleNodes = nodes.filter((n) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      n.name.toLowerCase().includes(q) ||
+      n.address.toLowerCase().includes(q) ||
+      n.roles.some((r) => r.includes(q)) ||
+      n.os.toLowerCase().includes(q)
+    );
+  });
 
   if (wizard) {
     return (
@@ -44,9 +56,17 @@ export default function Nodes(_props: Props) {
           <h1>{t('nodes.title')}</h1>
           <p className="muted small">{t('nodes.subtitle')}</p>
         </div>
-        <button className="primary" onClick={() => setWizard(true)}>
-          {t('nodes.add')}
-        </button>
+        <div className="row gap clients-toolbar">
+          <input
+            className="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t('nodes.search')}
+          />
+          <button className="primary" onClick={() => setWizard(true)}>
+            {t('nodes.add')}
+          </button>
+        </div>
       </div>
 
       {error && <p className="error">{error}</p>}
@@ -82,9 +102,13 @@ export default function Nodes(_props: Props) {
         <div className="card">
           <p className="muted">{t('nodes.empty')}</p>
         </div>
+      ) : visibleNodes.length === 0 ? (
+        <div className="card">
+          <p className="muted">{t('nodes.not_found')}</p>
+        </div>
       ) : (
         <div className="nodes">
-          {nodes.map((n) => (
+          {visibleNodes.map((n) => (
             <NodeCard key={n.id} node={n} onChanged={load} />
           ))}
         </div>

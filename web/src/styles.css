@@ -1169,3 +1169,19 @@ button:active:not(:disabled) {
     grid-template-columns: 1fr;
   }
 }
+input.search {
+  width: min(320px, 60vw);
+  padding: 8px 11px;
+  font-size: 14px;
+}
+.clients-toolbar {
+  align-items: center;
+}
+@media (max-width: 620px) {
+  .clients-toolbar {
+    width: 100%;
+  }
+  input.search {
+    width: 100%;
+  }
+}

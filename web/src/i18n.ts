@@ -65,6 +65,8 @@ const ru = {
 
   'nodes.title': 'Узлы',
   'nodes.subtitle': 'Входы, выходы и состояние агентов',
+  'nodes.search': 'Поиск узла…',
+  'nodes.not_found': 'Узлы не найдены.',
   'nodes.metric.online': 'Узлы на связи',
   'nodes.metric.online_hint': 'агент отвечает',
   'nodes.metric.entries': 'Входные',
@@ -204,6 +206,8 @@ const ru = {
   'settings.audit.more': 'Показать ещё',
 
   'clients.title': 'Клиенты',
+  'clients.search': 'Поиск по имени, адресу, профилю…',
+  'clients.not_found': 'Ничего не найдено.',
   'clients.add': 'Добавить клиента',
   'clients.name': 'Имя клиента',
   'clients.notes': 'Заметка',

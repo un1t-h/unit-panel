@@ -29,6 +29,7 @@ export default function Clients() {
   const [config, setConfig] = useState<{ profile: ProfileItem; conf: string; qr: string } | null>(null);
   const [share, setShare] = useState<{ profile: ProfileItem; info: ShareInfo } | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [query, setQuery] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -175,13 +176,36 @@ export default function Clients() {
     }
   };
 
+  const visibleClients = clients.filter((c) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      c.name.toLowerCase().includes(q) ||
+      c.notes.toLowerCase().includes(q) ||
+      c.profiles.some(
+        (p) =>
+          p.address.includes(q) ||
+          p.label.toLowerCase().includes(q) ||
+          p.node_name.toLowerCase().includes(q),
+      )
+    );
+  });
+
   return (
     <div className="stack">
       <div className="row between">
         <h1>{t('clients.title')}</h1>
-        <button className="primary" onClick={() => setCreating(!creating)}>
-          {t('clients.add')}
-        </button>
+        <div className="row gap clients-toolbar">
+          <input
+            className="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t('clients.search')}
+          />
+          <button className="primary" onClick={() => setCreating(!creating)}>
+            {t('clients.add')}
+          </button>
+        </div>
       </div>
 
       {error && <p className="error">{error}</p>}
@@ -202,9 +226,14 @@ export default function Clients() {
           <p className="muted">{t('clients.empty')}</p>
         </div>
       )}
+      {clients.length > 0 && visibleClients.length === 0 && (
+        <div className="card">
+          <p className="muted">{t('clients.not_found')}</p>
+        </div>
+      )}
 
       <div className="stack">
-        {clients.map((c) => {
+        {visibleClients.map((c) => {
           const selectedProfiles = c.profiles.filter((p) => selected.has(p.id));
           const selectedNodes = new Set(selectedProfiles.map((p) => p.node_id));
           const bulkExits = selectedNodes.size === 1 ? exitsForNode([...selectedNodes][0]!) : [];
