@@ -500,9 +500,13 @@ func renderRouting(cfg *routingConf) string {
 		fmt.Fprintf(&b, "    ip daddr %s meta mark set %s return\n", subnet, markDirect)
 		// Уже помеченные пакеты (SO_MARK, docker и т.п.) не трогаем.
 		b.WriteString("    meta mark != 0 return\n")
+		// Классифицируем только трафик самих VPN-клиентов. Return-трафик
+		// из интернета (в т.ч. ответы direct-сайтов) не должен попадать
+		// под default-proxy: иначе прямой ответ уйдёт в туннель.
+		client := "ip saddr " + subnet + " "
 		// Явные direct-сети имеют приоритет над выбором выхода.
-		b.WriteString("    ip daddr @direct4 meta mark set " + markDirect + " return\n")
-		b.WriteString("    ip daddr @dyn_direct4 meta mark set " + markDirect + " return\n")
+		b.WriteString("    " + client + "ip daddr @direct4 meta mark set " + markDirect + " return\n")
+		b.WriteString("    " + client + "ip daddr @dyn_direct4 meta mark set " + markDirect + " return\n")
 
 		// В режиме ru-direct всё, что не direct, — proxy. Закрепление клиента
 		// за выходом должно сработать раньше общей proxy-метки.
@@ -523,12 +527,12 @@ func renderRouting(cfg *routingConf) string {
 			fmt.Fprintf(&b, "    ip saddr %s ip daddr @proxy4 meta mark set %#x return\n", a.IP, a.Mark)
 			fmt.Fprintf(&b, "    ip saddr %s ip daddr @dyn_proxy4 meta mark set %#x return\n", a.IP, a.Mark)
 		}
-		b.WriteString("    ip daddr @proxy4 meta mark set " + markDefault + " return\n")
-		b.WriteString("    ip daddr @dyn_proxy4 meta mark set " + markDefault + " return\n")
+		b.WriteString("    " + client + "ip daddr @proxy4 meta mark set " + markDefault + " return\n")
+		b.WriteString("    " + client + "ip daddr @dyn_proxy4 meta mark set " + markDefault + " return\n")
 		if cfg.Mode == "ru-direct" {
-			b.WriteString("    meta mark set " + markDefault + "\n")
+			b.WriteString("    " + client + "meta mark set " + markDefault + "\n")
 		} else {
-			b.WriteString("    meta mark set " + markDirect + "\n")
+			b.WriteString("    " + client + "meta mark set " + markDirect + "\n")
 		}
 		b.WriteString("  }\n\n")
 	}

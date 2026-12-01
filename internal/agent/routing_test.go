@@ -23,10 +23,10 @@ func TestRenderRoutingMarks(t *testing.T) {
 	out := renderRouting(cfg)
 	for _, want := range []string{
 		"table inet vpnpanel {",
-		"ip daddr @proxy4 meta mark set 0x11 return",
-		"ip daddr @dyn_proxy4 meta mark set 0x11 return",
-		"ip daddr @direct4 meta mark set 0x2 return",
-		"ip daddr @dyn_direct4 meta mark set 0x2 return",
+		"ip saddr 10.66.1.0/24 ip daddr @proxy4 meta mark set 0x11 return",
+		"ip saddr 10.66.1.0/24 ip daddr @dyn_proxy4 meta mark set 0x11 return",
+		"ip saddr 10.66.1.0/24 ip daddr @direct4 meta mark set 0x2 return",
+		"ip saddr 10.66.1.0/24 ip daddr @dyn_direct4 meta mark set 0x2 return",
 		"ip saddr 10.66.1.4 meta mark set 0x12 return",
 		"ip daddr 10.66.1.0/24 meta mark set 0x2 return",
 		"tcp sport 8443 meta mark set 0 return",
@@ -40,7 +40,7 @@ func TestRenderRoutingMarks(t *testing.T) {
 		t.Errorf("возвратный трафик должен определяться по daddr, а не по tt0\n%s", out)
 	}
 	// В режиме ru-direct всё, что не попало в direct-наборы, идёт в proxy.
-	if !strings.Contains(out, "\n    meta mark set 0x11\n") {
+	if !strings.Contains(out, "\n    ip saddr 10.66.1.0/24 meta mark set 0x11\n") {
 		t.Errorf("нет финальной proxy-метки ru-direct\n%s", out)
 	}
 }
@@ -53,10 +53,10 @@ func TestRenderRoutingBlockedOnlyDefaultsDirect(t *testing.T) {
 		DefaultMark: 0x11,
 	}
 	out := renderRouting(cfg)
-	if !strings.Contains(out, "\n    meta mark set 0x2\n") {
+	if !strings.Contains(out, "\n    ip saddr 10.66.0.0/16 meta mark set 0x2\n") {
 		t.Errorf("в blocked-only неизвестное должно идти напрямую\n%s", out)
 	}
-	if strings.Contains(out, "\n    meta mark set 0x11\n") {
+	if strings.Contains(out, "\n    ip saddr 10.66.0.0/16 meta mark set 0x11\n") {
 		t.Errorf("в blocked-only не должно быть финальной proxy-метки\n%s", out)
 	}
 }
@@ -118,10 +118,10 @@ func TestRenderRoutingCustomMark(t *testing.T) {
 		DefaultMark: 0x13,
 	}
 	out := renderRouting(cfg)
-	if !strings.Contains(out, "ip daddr @proxy4 meta mark set 0x13 return") {
+	if !strings.Contains(out, "ip saddr 10.66.0.0/16 ip daddr @proxy4 meta mark set 0x13 return") {
 		t.Errorf("proxy-метка должна следовать mark выхода\n%s", out)
 	}
-	if !strings.Contains(out, "ip daddr @direct4 meta mark set 0x2 return") {
+	if !strings.Contains(out, "ip saddr 10.66.0.0/16 ip daddr @direct4 meta mark set 0x2 return") {
 		t.Errorf("direct-метка всегда 0x2\n%s", out)
 	}
 }
