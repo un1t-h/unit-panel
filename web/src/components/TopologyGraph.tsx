@@ -163,6 +163,8 @@ function buildGraph(
       linkID: p.link_id,
       nodeID: p.node_id,
     });
+    const clientNode = graphNodes[graphNodes.length - 1]!;
+    nodeByID.set(clientNode.id, clientNode);
     edges.push({
       id: `client:${p.profile_id}`,
       kind: 'client',
