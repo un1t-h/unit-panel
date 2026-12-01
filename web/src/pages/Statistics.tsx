@@ -18,6 +18,7 @@ export default function Statistics() {
   const [top, setTop] = useState<StatsTop | null>(null);
   const [status, setStatus] = useState<StatusItem[]>([]);
   const [error, setError] = useState('');
+  const [updated, setUpdated] = useState<Date | null>(null);
 
   const hours = periods.find((p) => p.id === period)?.hours ?? 24;
 
@@ -33,6 +34,7 @@ export default function Statistics() {
       setSeries(s.series ?? []);
       setTop(tp);
       setStatus(st.clients ?? []);
+      setUpdated(new Date());
       setError('');
     } catch (e) {
       setError(errorText(e));
@@ -51,7 +53,15 @@ export default function Statistics() {
   return (
     <div className="stack">
       <div className="row between">
-        <h1>{t('stats.title')}</h1>
+        <div>
+          <h1>{t('stats.title')}</h1>
+          <p className="muted small">
+            {updated ? `${t('overview.updated')} ${updated.toLocaleTimeString()}` : ' '}
+            <span className="badge live">
+              <span className="live-dot" /> live
+            </span>
+          </p>
+        </div>
         <div className="tabs">
           {periods.map((p) => (
             <button
@@ -85,19 +95,36 @@ export default function Statistics() {
       </div>
 
       <div className="card">
-        <h2>{t('stats.traffic')}</h2>
-        {chart.points.length === 0 ? (
+        <div className="row between">
+          <h2>{t('stats.traffic')}</h2>
+          <div className="legend">
+            <span className="legend-dot rx" /> RX
+            <span className="legend-dot tx" /> TX
+          </div>
+        </div>
+        {chart.count === 0 ? (
           <p className="muted">{t('stats.empty')}</p>
         ) : (
           <svg viewBox="0 0 800 220" className="chart" role="img" aria-label="traffic">
             <defs>
-              <linearGradient id="grad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.45" />
+              <linearGradient id="grad-rx" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.4" />
                 <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.02" />
               </linearGradient>
+              <linearGradient id="grad-tx" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--ok)" stopOpacity="0.3" />
+                <stop offset="100%" stopColor="var(--ok)" stopOpacity="0.02" />
+              </linearGradient>
             </defs>
-            <path d={chart.area} fill="url(#grad)" stroke="none" />
-            <polyline points={chart.line} fill="none" stroke="var(--accent)" strokeWidth="2" />
+            <path d={chart.txArea} fill="url(#grad-tx)" stroke="none" />
+            <path d={chart.rxArea} fill="url(#grad-rx)" stroke="none" />
+            <polyline points={chart.txLine} fill="none" stroke="var(--ok)" strokeWidth="1.5" />
+            <polyline
+              points={chart.rxLine}
+              fill="none"
+              stroke="var(--accent)"
+              strokeWidth="2"
+            />
             {chart.ticks.map((tk) => (
               <g key={tk.x}>
                 <line x1={tk.x} y1={12} x2={tk.x} y2={190} stroke="var(--border)" strokeWidth="1" />
@@ -201,26 +228,47 @@ function stepLabel(step: string): string {
 }
 
 function buildChart(series: Series[]) {
-  const totals = new Map<number, number>();
+  const rx = new Map<number, number>();
+  const tx = new Map<number, number>();
   for (const s of series) {
-    for (const [ts, rx, tx] of s.points) {
-      totals.set(ts, (totals.get(ts) ?? 0) + rx + tx);
+    for (const [ts, r, x] of s.points) {
+      rx.set(ts, (rx.get(ts) ?? 0) + r);
+      tx.set(ts, (tx.get(ts) ?? 0) + x);
     }
   }
-  const buckets = [...totals.entries()].sort((a, b) => a[0] - b[0]);
-  if (buckets.length === 0) return { points: [], line: '', area: '', max: 0, ticks: [] as { x: number; label: string }[] };
+  const buckets = [...new Set([...rx.keys(), ...tx.keys()])].sort((a, b) => a - b);
+  if (buckets.length === 0) {
+    return {
+      count: 0,
+      rxLine: '',
+      rxArea: '',
+      txLine: '',
+      txArea: '',
+      max: 0,
+      ticks: [] as { x: number; label: string }[],
+    };
+  }
 
-  const max = Math.max(...buckets.map((b) => b[1]), 1);
+  const max = Math.max(...buckets.map((ts) => Math.max(rx.get(ts) ?? 0, tx.get(ts) ?? 0)), 1);
   const w = 760;
   const h = 170;
   const stepX = buckets.length > 1 ? w / (buckets.length - 1) : w;
-  const pts = buckets.map((b, i) => {
-    const x = 20 + i * stepX;
-    const y = 12 + h - (b[1] / max) * h;
-    return [x, y] as const;
-  });
-  const line = pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
-  const area = `M ${pts[0]![0]},${12 + h} L ${pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' L ')} L ${pts[pts.length - 1]![0]},${12 + h} Z`;
+  const xy = (m: Map<number, number>) =>
+    buckets.map((ts, i) => {
+      const x = 20 + i * stepX;
+      const y = 12 + h - ((m.get(ts) ?? 0) / max) * h;
+      return [x, y] as const;
+    });
+  const line = (m: Map<number, number>) =>
+    xy(m)
+      .map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`)
+      .join(' ');
+  const area = (m: Map<number, number>) => {
+    const pts = xy(m);
+    return `M ${pts[0]![0]},${12 + h} L ${pts
+      .map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`)
+      .join(' L ')} L ${pts[pts.length - 1]![0]},${12 + h} Z`;
+  };
 
   const ticks: { x: number; label: string }[] = [];
   const count = Math.min(6, buckets.length);
@@ -229,7 +277,7 @@ function buildChart(series: Series[]) {
     const b = buckets[idx]!;
     ticks.push({
       x: 20 + idx * stepX,
-      label: new Date(b[0] * 1000).toLocaleString(undefined, {
+      label: new Date(b * 1000).toLocaleString(undefined, {
         day: '2-digit',
         month: '2-digit',
         hour: '2-digit',
@@ -237,7 +285,15 @@ function buildChart(series: Series[]) {
       }),
     });
   }
-  return { points: buckets, line, area, max, ticks };
+  return {
+    count: buckets.length,
+    rxLine: line(rx),
+    rxArea: area(rx),
+    txLine: line(tx),
+    txArea: area(tx),
+    max,
+    ticks,
+  };
 }
 
 function fmtBytes(v: number): string {

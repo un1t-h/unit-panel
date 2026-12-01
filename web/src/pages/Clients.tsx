@@ -129,7 +129,10 @@ export default function Clients() {
                   <div className="profile" key={prof.id}>
                     <div className="row between">
                       <div>
-                        <div className="mono">{prof.address}</div>
+                        <div className="profile-title">
+                          {prof.label || t('clients.profile.unnamed')}
+                        </div>
+                        <div className="mono small">{prof.address}</div>
                         <div className="muted small">
                           {prof.node_name} · {prof.endpoint} · {prof.obfuscation}
                         </div>
@@ -167,6 +170,7 @@ export default function Clients() {
                     </p>
                   </div>
                 ))}
+                <AddProfile clientID={c.id} nodes={nodes} onDone={load} onError={setError} />
                 <div className="row gap">
                   <button className="ghost small" onClick={() => void remove(c)}>
                     {t('clients.remove')}
@@ -225,6 +229,104 @@ export default function Clients() {
         </Modal>
       )}
     </div>
+  );
+}
+
+function AddProfile({
+  clientID,
+  nodes,
+  onDone,
+  onError,
+}: {
+  clientID: number;
+  nodes: NodeItem[];
+  onDone: () => Promise<void>;
+  onError: (s: string) => void;
+}) {
+  const online = nodes.filter(
+    (n) => n.online && (n.roles.includes('entry') || n.roles.includes('relay')),
+  );
+  const [open, setOpen] = useState(false);
+  const [label, setLabel] = useState('');
+  const [nodeID, setNodeID] = useState<number>(online[0]?.id ?? 0);
+  const [obf, setObf] = useState<'compat' | 'awg3'>('compat');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!online.some((n) => n.id === nodeID)) setNodeID(online[0]?.id ?? 0);
+  }, [nodes, nodeID]);
+
+  if (!open) {
+    return (
+      <button
+        className="ghost small add-profile-button"
+        disabled={online.length === 0}
+        onClick={() => setOpen(true)}
+      >
+        + {t('clients.add_profile')}
+      </button>
+    );
+  }
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.post(`/api/clients/${clientID}/profiles`, {
+        node_id: nodeID,
+        label,
+        obfuscation: obf,
+      });
+      setOpen(false);
+      setLabel('');
+      await onDone();
+    } catch (err) {
+      onError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="add-profile" onSubmit={(e) => void submit(e)}>
+      <div className="row between">
+        <strong>{t('clients.add_profile')}</strong>
+        <button type="button" className="ghost small" onClick={() => setOpen(false)}>
+          {t('app.cancel')}
+        </button>
+      </div>
+      <div className="grid two">
+        <label className="field">
+          <span className="label">{t('clients.profile_label')}</span>
+          <input
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder={t('clients.profile_label_ph')}
+            maxLength={64}
+          />
+        </label>
+        <label className="field">
+          <span className="label">{t('clients.node')}</span>
+          <select value={nodeID} onChange={(e) => setNodeID(Number(e.target.value))}>
+            {online.map((n) => (
+              <option key={n.id} value={n.id}>
+                {n.name} ({n.address})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span className="label">{t('clients.obfuscation')}</span>
+          <select value={obf} onChange={(e) => setObf(e.target.value as 'compat' | 'awg3')}>
+            <option value="compat">{t('clients.profile.compat')}</option>
+            <option value="awg3">{t('clients.profile.awg3')}</option>
+          </select>
+        </label>
+      </div>
+      <button className="primary" type="submit" disabled={busy || nodeID === 0}>
+        {busy ? t('app.loading') : t('clients.create_profile')}
+      </button>
+    </form>
   );
 }
 

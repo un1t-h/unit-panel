@@ -26,6 +26,7 @@ type profileView struct {
 	NodeID      int64  `json:"node_id"`
 	NodeName    string `json:"node_name"`
 	Protocol    string `json:"protocol"`
+	Label       string `json:"label"`
 	Address     string `json:"address"`
 	PublicKey   string `json:"public_key"`
 	Obfuscation string `json:"obfuscation"`
@@ -63,6 +64,7 @@ func (p *Panel) profilesView(ctx context.Context, clientID int64) ([]profileView
 			NodeID:      prof.NodeID,
 			NodeName:    nodeNames[prof.NodeID],
 			Protocol:    prof.Protocol,
+			Label:       prof.Label,
 			Address:     prof.Address,
 			PublicKey:   prof.PublicKey,
 			Obfuscation: prof.Obfuscation,
@@ -238,6 +240,7 @@ func (p *Panel) handleClientDelete(w http.ResponseWriter, r *http.Request) {
 
 type addProfileRequest struct {
 	NodeID      int64  `json:"node_id"`
+	Label       string `json:"label"`
 	Obfuscation string `json:"obfuscation"`
 }
 
@@ -252,24 +255,21 @@ func (p *Panel) handleProfileAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", "некорректный запрос")
 		return
 	}
-	if req.Obfuscation == "" {
-		req.Obfuscation = awg.ProfileCompat
-	}
-	if _, err := p.st.Client(r.Context(), clientID); err != nil {
-		writeErr(w, http.StatusNotFound, "not_found", "клиент не найден")
-		return
-	}
-	prof, err := p.addProfile(r.Context(), clientID, req.NodeID, req.Obfuscation)
+	prof, err := p.AddProfile(r.Context(), clientID, req.NodeID, req.Label, req.Obfuscation)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, "profile_failed", err.Error())
+		status := http.StatusBadGateway
+		if strings.Contains(err.Error(), "не найден") || strings.Contains(err.Error(), "не является") ||
+			strings.Contains(err.Error(), "метка") {
+			status = http.StatusBadRequest
+		}
+		if strings.Contains(err.Error(), "не на связи") {
+			status = http.StatusServiceUnavailable
+		}
+		writeErr(w, status, "profile_failed", err.Error())
 		return
 	}
-	if _, err := p.ApplyNode(r.Context(), req.NodeID); err != nil {
-		writeErr(w, http.StatusBadGateway, "apply_failed", err.Error())
-		return
-	}
-	p.audit(r, "profile.add", strconv.FormatInt(prof.ID, 10), "ok", "")
-	writeJSON(w, http.StatusCreated, map[string]any{"id": prof.ID, "address": prof.Address})
+	p.audit(r, "profile.add", strconv.FormatInt(prof.ID, 10), "ok", req.Label)
+	writeJSON(w, http.StatusCreated, map[string]any{"id": prof.ID, "address": prof.Address, "label": prof.Label})
 }
 
 func (p *Panel) handleProfileRevoke(w http.ResponseWriter, r *http.Request) {

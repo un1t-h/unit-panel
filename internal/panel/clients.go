@@ -43,13 +43,8 @@ func (p *Panel) CreateClient(ctx context.Context, name, notes string, nodeID int
 	if err != nil {
 		return nil, nil, err
 	}
-	profile, err := p.addProfile(ctx, client.ID, nodeID, obfuscation)
+	profile, err := p.AddProfile(ctx, client.ID, nodeID, "Основной", obfuscation)
 	if err != nil {
-		_ = p.st.DeleteClient(ctx, client.ID)
-		return nil, nil, err
-	}
-	if _, err := p.ApplyNode(ctx, nodeID); err != nil {
-		// Откатываем создание: пользователь повторит попытку целиком.
 		_ = p.st.DeleteClient(ctx, client.ID)
 		return nil, nil, fmt.Errorf("конфигурация узла не применилась: %w", err)
 	}
@@ -57,8 +52,47 @@ func (p *Panel) CreateClient(ctx context.Context, name, notes string, nodeID int
 	return client, profile, nil
 }
 
+// AddProfile добавляет клиенту ещё один профиль на выбранном входном узле.
+func (p *Panel) AddProfile(ctx context.Context, clientID, nodeID int64, label, obfuscation string) (*store.Profile, error) {
+	if obfuscation == "" {
+		obfuscation = awg.ProfileCompat
+	}
+	if obfuscation != awg.ProfileCompat && obfuscation != awg.ProfileAWG3 {
+		return nil, errors.New("неизвестный профиль обфускации")
+	}
+	label = strings.TrimSpace(label)
+	if len(label) > 64 {
+		return nil, errors.New("метка профиля: не более 64 символов")
+	}
+	if _, err := p.st.Client(ctx, clientID); err != nil {
+		return nil, errors.New("клиент не найден")
+	}
+	node, err := p.st.Node(ctx, nodeID)
+	if err != nil {
+		return nil, errors.New("узел не найден")
+	}
+	if !hasRole(node.Roles, store.RoleEntry) && !hasRole(node.Roles, store.RoleRelay) {
+		return nil, errors.New("узел не является входным: нужна роль entry или relay")
+	}
+	if !p.hub.online(nodeID) {
+		return nil, errors.New("узел не на связи: подключите агент и повторите")
+	}
+	profile, err := p.addProfile(ctx, clientID, nodeID, label, obfuscation)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.ApplyNode(ctx, nodeID); err != nil {
+		// Профиль не должен остаться в БД, если сервер его не принял.
+		_ = p.st.DeleteProfile(ctx, profile.ID)
+		return nil, fmt.Errorf("профиль создан, но узел не обновился: %w", err)
+	}
+	_ = p.st.AddEvent(ctx, "profile.created", "info", "Добавлен профиль клиента",
+		fmt.Sprintf("%s @%s", label, node.Name))
+	return profile, nil
+}
+
 // addProfile генерирует ключи и добавляет профиль клиента на узел.
-func (p *Panel) addProfile(ctx context.Context, clientID, nodeID int64, obfuscation string) (*store.Profile, error) {
+func (p *Panel) addProfile(ctx context.Context, clientID, nodeID int64, label, obfuscation string) (*store.Profile, error) {
 	if obfuscation != awg.ProfileCompat && obfuscation != awg.ProfileAWG3 {
 		return nil, errors.New("неизвестный профиль обфускации")
 	}
@@ -104,6 +138,7 @@ func (p *Panel) addProfile(ctx context.Context, clientID, nodeID int64, obfuscat
 		ClientID:     clientID,
 		NodeID:       nodeID,
 		Protocol:     store.ServiceAWG,
+		Label:        label,
 		Address:      address,
 		PublicKey:    keys.Public,
 		PresharedKey: encPSK,

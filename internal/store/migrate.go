@@ -375,6 +375,13 @@ var migrations = []migration{
 			`DELETE FROM service WHERE type = 'tt-client'`,
 		},
 	},
+	{
+		version: 10,
+		name:    "profile label",
+		stmts: []string{
+			`ALTER TABLE profile ADD COLUMN label TEXT NOT NULL DEFAULT ''`,
+		},
+	},
 }
 
 // SchemaVersion возвращает версию, которую ожидает бинарник.

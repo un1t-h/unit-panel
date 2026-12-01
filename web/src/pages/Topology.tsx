@@ -9,6 +9,7 @@ import {
   type NodeItem,
 } from '../api';
 import { t } from '../i18n';
+import TopologyGraph from '../components/TopologyGraph';
 
 type Topology = {
   nodes: NodeItem[];
@@ -83,6 +84,25 @@ export default function TopologyPage() {
           ))}
           {data.nodes.length === 0 && <p className="muted">{t('topology.no_nodes')}</p>}
         </div>
+      </div>
+
+      <div className="card graph-card">
+        <div className="row between">
+          <div>
+            <h2>{t('topology.graph')}</h2>
+            <p className="muted small">{t('topology.graph_subtitle')}</p>
+          </div>
+          <span className="badge live">
+            <span className="live-dot" /> live
+          </span>
+        </div>
+        <TopologyGraph
+          nodes={data.nodes}
+          links={data.links}
+          chains={data.chains}
+          health={data.exit_health}
+          assignments={data.client_exits}
+        />
       </div>
 
       {creating && (

@@ -225,6 +225,7 @@ export type ProfileItem = {
   node_id: number;
   node_name: string;
   protocol: string;
+  label: string;
   address: string;
   public_key: string;
   obfuscation: string;

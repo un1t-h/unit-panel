@@ -83,6 +83,44 @@ func TestProfilesEnabledFilter(t *testing.T) {
 	}
 }
 
+func TestMultipleProfilesPerClient(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(t)
+	node := seedNode(t, st)
+	client, err := st.CreateClient(ctx, "family", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := st.CreateProfile(ctx, Profile{
+		ClientID: client.ID, NodeID: node.ID, Label: "телефон",
+		Address: "10.66.1.2", PublicKey: "phone", PrivateKey: []byte("k1"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := st.CreateProfile(ctx, Profile{
+		ClientID: client.ID, NodeID: node.ID, Label: "ноутбук",
+		Address: "10.66.1.3", PublicKey: "laptop", PrivateKey: []byte("k2"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Label != "телефон" || second.Label != "ноутбук" {
+		t.Fatalf("метки профилей: %q, %q", first.Label, second.Label)
+	}
+	profiles, err := st.ProfilesByClient(ctx, client.ID)
+	if err != nil || len(profiles) != 2 {
+		t.Fatalf("профилей %d, %v", len(profiles), err)
+	}
+	if err := st.DeleteProfile(ctx, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	profiles, _ = st.ProfilesByClient(ctx, client.ID)
+	if len(profiles) != 1 || profiles[0].ID != first.ID {
+		t.Fatalf("после удаления осталось %+v", profiles)
+	}
+}
+
 func TestNextProfileAddress(t *testing.T) {
 	ctx := context.Background()
 	st := newStore(t)

@@ -28,6 +28,7 @@ type Profile struct {
 	ClientID     int64
 	NodeID       int64
 	Protocol     string
+	Label        string // человекочитаемое имя профиля (телефон, ноутбук)
 	Address      string
 	PublicKey    string
 	PresharedKey []byte // зашифровано
@@ -150,9 +151,9 @@ func (s *Store) CreateProfile(ctx context.Context, p Profile) (*Profile, error) 
 		p.Protocol = "awg"
 	}
 	res, err := s.db.ExecContext(ctx, `INSERT INTO profile
-		(client_id, node_id, protocol, address, public_key, preshared_key, private_key, obfuscation, created_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ClientID, p.NodeID, p.Protocol, p.Address, p.PublicKey, p.PresharedKey, p.PrivateKey, p.Obfuscation, now())
+		(client_id, node_id, protocol, label, address, public_key, preshared_key, private_key, obfuscation, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.ClientID, p.NodeID, p.Protocol, p.Label, p.Address, p.PublicKey, p.PresharedKey, p.PrivateKey, p.Obfuscation, now())
 	if err != nil {
 		if isUnique(err) {
 			return nil, ErrDuplicate
@@ -166,12 +167,12 @@ func (s *Store) CreateProfile(ctx context.Context, p Profile) (*Profile, error) 
 	return s.Profile(ctx, id)
 }
 
-const profileColumns = `SELECT id, client_id, node_id, protocol, address, public_key,
+const profileColumns = `SELECT id, client_id, node_id, protocol, label, address, public_key,
 	COALESCE(preshared_key, X''), private_key, obfuscation, created_at, revoked_at FROM profile`
 
 func scanProfile(row rowScanner) (*Profile, error) {
 	var p Profile
-	err := row.Scan(&p.ID, &p.ClientID, &p.NodeID, &p.Protocol, &p.Address, &p.PublicKey,
+	err := row.Scan(&p.ID, &p.ClientID, &p.NodeID, &p.Protocol, &p.Label, &p.Address, &p.PublicKey,
 		&p.PresharedKey, &p.PrivateKey, &p.Obfuscation, &p.CreatedAt, &p.RevokedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -207,7 +208,7 @@ func (s *Store) queryProfiles(ctx context.Context, tail string, args ...any) ([]
 	query := profileColumns + tail
 	if strings.Contains(tail, "c.enabled") {
 		// Запрос с соединением: выбираем только активные профили включённых клиентов.
-		query = `SELECT p.id, p.client_id, p.node_id, p.protocol, p.address, p.public_key,
+		query = `SELECT p.id, p.client_id, p.node_id, p.protocol, p.label, p.address, p.public_key,
 			COALESCE(p.preshared_key, X''), p.private_key, p.obfuscation, p.created_at, p.revoked_at
 			FROM profile p JOIN client c ON c.id = p.client_id` + tail
 	}
@@ -230,6 +231,12 @@ func (s *Store) queryProfiles(ctx context.Context, tail string, args ...any) ([]
 // RevokeProfile помечает профиль отозванным.
 func (s *Store) RevokeProfile(ctx context.Context, id int64) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE profile SET revoked_at = ? WHERE id = ?`, now(), id)
+	return err
+}
+
+// DeleteProfile удаляет профиль и связанные закрепления/статистику.
+func (s *Store) DeleteProfile(ctx context.Context, id int64) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM profile WHERE id = ?`, id)
 	return err
 }
 

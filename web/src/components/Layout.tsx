@@ -23,6 +23,17 @@ const nav: NavItem[] = [
   { id: 'settings', label: t('nav.settings') },
 ];
 
+const pageTitles: Record<Page, string> = {
+  overview: t('nav.overview'),
+  nodes: t('nav.nodes'),
+  clients: t('nav.clients'),
+  topology: t('nav.topology'),
+  routing: t('nav.routing'),
+  stats: t('nav.stats'),
+  backups: t('nav.backups'),
+  settings: t('nav.settings'),
+};
+
 type Props = {
   page: Page;
   onNavigate: (page: Page) => void;
@@ -69,9 +80,10 @@ export default function Layout({ page, onNavigate, me, onLogout, children }: Pro
       <div className="main">
         <header className="topbar">
           <div className="topbar-left">
-            <span className="muted">{me.username}</span>
+            <strong className="page-title">{pageTitles[page]}</strong>
             <span className="dot" />
-            <span className="muted">
+            <span className="muted topbar-user">{me.username}</span>
+            <span className="muted topbar-recovery">
               {t('overview.recovery_left')}: {me.recovery_codes_left}
             </span>
           </div>
@@ -89,7 +101,11 @@ export default function Layout({ page, onNavigate, me, onLogout, children }: Pro
             </button>
           </div>
         </header>
-        <main className="content">{children}</main>
+        <main className="content">
+          <div className="page-enter" key={page}>
+            {children}
+          </div>
+        </main>
       </div>
     </div>
   );
