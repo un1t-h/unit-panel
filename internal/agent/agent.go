@@ -104,6 +104,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.nodeID = id
 	a.log.Info("агент аутентифицирован", "node_id", id, "panel", a.cfg.PanelURL)
 
+	// После перезагрузки узла ядро теряет ip rule/маршруты/nft. Восстанавливаем
+	// последний применённый документ до подключения к панели.
+	a.restoreApplied(ctx)
+
 	backoff := time.Second
 	for {
 		if ctx.Err() != nil {

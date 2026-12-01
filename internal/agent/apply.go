@@ -484,6 +484,28 @@ func configHash(svc ServiceSpec) string {
 	return h.Sum()
 }
 
+// restoreApplied применяет последний сохранённый документ после старта агента.
+func (a *Agent) restoreApplied(ctx context.Context) {
+	raw, err := os.ReadFile(appliedFile)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			a.log.Warn("не удалось прочитать applied.json", "error", err)
+		}
+		return
+	}
+	var req ApplyRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		a.log.Warn("applied.json повреждён", "error", err)
+		return
+	}
+	if req.Revision == 0 && len(req.Services) == 0 && req.Routing == nil {
+		return
+	}
+	res := a.applyRevision(ctx, req)
+	a.log.Info("восстановлено применённое состояние",
+		"revision", req.Revision, "services", len(res.Result.Services))
+}
+
 // saveApplied сохраняет применённый документ для работы без панели.
 func (a *Agent) saveApplied(req ApplyRequest) error {
 	data, err := json.MarshalIndent(req, "", "  ")
