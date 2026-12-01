@@ -57,6 +57,7 @@ export default function Layout({ page, onNavigate, me, onLogout, children }: Pro
           <span className="brand-mark">VPN</span>
           <span className="brand-name">{t('app.name')}</span>
         </div>
+        <div className="nav-label">{t('nav.group')}</div>
         <nav>
           {nav.map((item) =>
             item.id ? (
