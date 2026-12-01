@@ -305,7 +305,8 @@ func (p *Panel) ApplyNode(ctx context.Context, nodeID int64) (*store.Revision, e
 	_ = json.Unmarshal(doc, &head)
 	number = head.Revision
 
-	rev, err := p.st.CreateRevision(ctx, nodeID, number, hex.EncodeToString(sum[:]), doc)
+	stored := redactRevisionDoc(doc)
+	rev, err := p.st.CreateRevision(ctx, nodeID, number, hex.EncodeToString(sum[:]), stored)
 	if err != nil {
 		return nil, err
 	}

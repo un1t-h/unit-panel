@@ -50,6 +50,7 @@ type Panel struct {
 	started  time.Time
 	nowFn    func() time.Time
 	limiter  *limiter
+	authSem  chan struct{}
 	mu       sync.Mutex
 	listener net.Listener
 	tlsConf  *tls.Config
@@ -110,6 +111,7 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (*Panel, erro
 		started:     time.Now(),
 		nowFn:       time.Now,
 		limiter:     newLimiter(),
+		authSem:     make(chan struct{}, 2),
 		counters:    newCounterCache(),
 		agentListen: cfg.AgentListen,
 		jobs:        newJobRunner(log),
@@ -117,6 +119,9 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (*Panel, erro
 		appliedAt:   map[int64]time.Time{},
 	}
 	p.hub = newHub(p)
+	if err := p.redactStoredRevisions(ctx); err != nil {
+		log.Warn("не удалось очистить старые ревизии от секретов", "error", err)
+	}
 	return p, nil
 }
 
@@ -294,12 +299,16 @@ func (p *Panel) ensureTLSCert(addr string) (tls.Certificate, error) {
 	dir := filepath.Join(p.cfg.DataDir, "tls")
 	certPath := p.cfg.TLSCert
 	keyPath := p.cfg.TLSKey
-	if certPath == "" {
+	custom := certPath != ""
+	if !custom {
 		certPath = filepath.Join(dir, "cert.pem")
 		keyPath = filepath.Join(dir, "key.pem")
 	}
-	if _, err := os.Stat(certPath); err == nil {
+	if custom {
 		return tls.LoadX509KeyPair(certPath, keyPath)
+	}
+	if cert, ok := loadUsableCert(certPath, keyPath, addr); ok {
+		return cert, nil
 	}
 	certPEM, keyPEM, err := selfSigned(addr, p.cfg.TLSHosts)
 	if err != nil {
@@ -315,6 +324,43 @@ func (p *Panel) ensureTLSCert(addr string) (tls.Certificate, error) {
 		return tls.Certificate{}, err
 	}
 	return tls.X509KeyPair(certPEM, keyPEM)
+}
+
+// loadUsableCert читает автоматически выпущенный сертификат и проверяет, что
+// он ещё действителен и покрывает текущий адрес прослушивания. Иначе после
+// смены IP панель годами отдавала бы старый сертификат с чужим SAN.
+func loadUsableCert(certPath, keyPath, addr string) (tls.Certificate, bool) {
+	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return tls.Certificate{}, false
+	}
+	leaf := cert.Leaf
+	if leaf == nil && len(cert.Certificate) > 0 {
+		leaf, err = x509.ParseCertificate(cert.Certificate[0])
+		if err != nil {
+			return tls.Certificate{}, false
+		}
+		cert.Leaf = leaf
+	}
+	if leaf == nil {
+		return tls.Certificate{}, false
+	}
+	now := time.Now()
+	if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter.Add(-24*time.Hour)) {
+		return tls.Certificate{}, false
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	switch host {
+	case "", "0.0.0.0", "::":
+		return cert, true
+	}
+	if leaf.VerifyHostname(host) != nil {
+		return tls.Certificate{}, false
+	}
+	return cert, true
 }
 
 func selfSigned(addr string, extraHosts []string) (certPEM, keyPEM []byte, err error) {
