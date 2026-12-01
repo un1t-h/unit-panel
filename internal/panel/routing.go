@@ -52,8 +52,10 @@ func (p *Panel) buildRoutingDoc(ctx context.Context, node *store.Node) (*routing
 		return &routingDocJSON{Enabled: false}, nil
 	}
 
+	vpnSubnet := ""
 	dnsListen := ""
 	if svc, err := p.st.NodeService(ctx, node.ID, awgServiceName); err == nil && svc.Subnet != "" {
+		vpnSubnet = svc.Subnet
 		base := strings.Split(svc.Subnet, "/")[0]
 		parts := strings.Split(base, ".")
 		if len(parts) == 4 {
@@ -93,7 +95,7 @@ func (p *Panel) buildRoutingDoc(ctx context.Context, node *store.Node) (*routing
 		Mode:         chain.Mode,
 		FailMode:     chain.OnFailure,
 		DNSListen:    dnsListen,
-		VPNSubnet:    "",
+		VPNSubnet:    vpnSubnet,
 		TTContainer:  "vpnpanel-tt-client",
 		TTIface:      "tt0",
 		TTTable:      880,
