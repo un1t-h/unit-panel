@@ -154,7 +154,7 @@ export default function TopologyPage() {
               link={link}
               health={data.exit_health.find((h) => h.link_id === link.id)}
               samples={history.filter((s) => s.link_id === link.id)}
-              clients={data.client_exits.filter((a) => a.link_id === link.id).length}
+              clients={data.client_profiles.filter((p) => p.online && p.link_id === link.id).length}
               selected={selectedLink === link.id}
               onSelect={() => setSelectedLink(link.id)}
             />

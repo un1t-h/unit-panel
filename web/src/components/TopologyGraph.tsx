@@ -458,6 +458,11 @@ export default function TopologyGraph({
 
   const detailNode = detail?.kind === 'node' ? graphNodes.find((n) => n.id === detail.id) : undefined;
   const detailLink = detail?.kind === 'link' ? edges.find((e) => e.link?.id === detail.id) : undefined;
+  const popoverSide = detailNode
+    ? detailNode.x > W / 2 ? 'left' : 'right'
+    : detailLink && (detailLink.a.x + detailLink.b.x) / 2 > W / 2
+      ? 'left'
+      : 'right';
 
   if (links.length === 0) {
     return <p className="muted">{t('topology.graph_empty')}</p>;
@@ -491,7 +496,7 @@ export default function TopologyGraph({
       </div>
 
       {detailNode && (
-        <GraphPopover title={detailNode.label} onClose={resetView}>
+        <GraphPopover title={detailNode.label} side={popoverSide} onClose={resetView}>
           {detailNode.kind === 'client' ? (
             <ClientDetails profile={profiles.find((p) => p.profile_id === detailNode.profileID)} />
           ) : (
@@ -506,7 +511,7 @@ export default function TopologyGraph({
         </GraphPopover>
       )}
       {detailLink && detailLink.link && (
-        <GraphPopover title={detailLink.link.name} onClose={resetView}>
+        <GraphPopover title={detailLink.link.name} side={popoverSide} onClose={resetView}>
           <LinkDetails edge={detailLink} clients={detailLink.clients} />
         </GraphPopover>
       )}
@@ -587,7 +592,7 @@ export default function TopologyGraph({
                 opacity={dim ? 0.1 : e.kind === 'client' ? 0.55 : 0.62}
                 onClick={(ev) => {
                   ev.stopPropagation();
-                  focusLink(e);
+                  if (e.kind === 'link') focusLink(e);
                 }}
                 onPointerDown={(ev) => ev.stopPropagation()}
               >
@@ -682,15 +687,17 @@ export default function TopologyGraph({
 
 function GraphPopover({
   title,
+  side,
   onClose,
   children,
 }: {
   title: string;
+  side: 'left' | 'right';
   onClose: () => void;
   children: React.ReactNode;
 }) {
   return (
-    <div className="graph-popover" onClick={(e) => e.stopPropagation()}>
+    <div className={`graph-popover ${side}`} onClick={(e) => e.stopPropagation()}>
       <div className="row between">
         <strong>{title}</strong>
         <button className="ghost small" onClick={onClose} aria-label={t('app.close')}>
