@@ -104,7 +104,55 @@ func (p *Panel) handleLinkDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// handleTopology отдаёт узлы, звенья и цепочки одним ответом.
+// API-представление звена в цепочке.
+type chainLinkRequest struct {
+	LinkID  int64 `json:"link_id"`
+	Weight  int   `json:"weight"`
+	Enabled *bool `json:"enabled"`
+}
+
+// chainLinksFromRequest проверяет звенья цепочки и нормализует веса.
+func (p *Panel) chainLinksFromRequest(ctx context.Context, entryID int64, reqs []chainLinkRequest) ([]store.ChainLink, error) {
+	if len(reqs) == 0 {
+		return nil, errors.New("нужно хотя бы одно звено")
+	}
+	out := make([]store.ChainLink, 0, len(reqs))
+	seen := map[int64]bool{}
+	enabled := 0
+	for i, req := range reqs {
+		if req.LinkID <= 0 || seen[req.LinkID] {
+			return nil, errors.New("повторяющееся или некорректное звено")
+		}
+		seen[req.LinkID] = true
+		link, err := p.st.Link(ctx, req.LinkID)
+		if err != nil {
+			return nil, errors.New("звено не найдено")
+		}
+		if link.EntryNodeID != entryID {
+			return nil, errors.New("звено относится к другому входному узлу")
+		}
+		weight := req.Weight
+		if weight <= 0 {
+			weight = 1
+		}
+		if weight > 100 {
+			weight = 100
+		}
+		on := true
+		if req.Enabled != nil {
+			on = *req.Enabled
+		}
+		if on {
+			enabled++
+		}
+		out = append(out, store.ChainLink{LinkID: req.LinkID, Position: i, Weight: weight, Enabled: on})
+	}
+	if enabled == 0 {
+		return nil, errors.New("нужно включить хотя бы одно звено")
+	}
+	return out, nil
+}
+
 func (p *Panel) handleTopology(w http.ResponseWriter, r *http.Request) {
 	nodes, err := p.st.Nodes(r.Context())
 	if err != nil {
@@ -124,6 +172,13 @@ func (p *Panel) handleTopology(w http.ResponseWriter, r *http.Request) {
 			backupID = c.BackupChainID.Int64
 		}
 		active := p.activeChainFor(r.Context(), c.EntryNodeID, chains)
+		linkMeta := make([]map[string]any, 0, len(c.Links))
+		for _, cl := range c.Links {
+			linkMeta = append(linkMeta, map[string]any{
+				"link_id": cl.LinkID, "position": cl.Position,
+				"weight": cl.Weight, "enabled": cl.Enabled,
+			})
+		}
 		chainViews = append(chainViews, map[string]any{
 			"id":              c.ID,
 			"name":            c.Name,
@@ -131,26 +186,49 @@ func (p *Panel) handleTopology(w http.ResponseWriter, r *http.Request) {
 			"exit_node_id":    c.ExitNodeID,
 			"mode":            c.Mode,
 			"on_failure":      c.OnFailure,
+			"balance":         c.Balance,
 			"links":           c.LinkIDs,
+			"link_meta":       linkMeta,
 			"backup_chain_id": backupID,
 			"active":          active != nil && active.ID == c.ID,
 		})
 	}
+	health, _ := p.st.ExitHealthAll(r.Context())
+	healthOut := make([]map[string]any, 0, len(health))
+	for _, h := range health {
+		healthOut = append(healthOut, map[string]any{
+			"link_id": h.LinkID, "rtt_ms": h.RTTMs, "download_kbps": h.DownloadKbps,
+			"upload_kbps": h.UploadKbps, "cpu_percent": h.CPUPercent, "load1": h.Load1,
+			"checked_at": unixToRFC(h.CheckedAt), "error": h.Error,
+		})
+	}
+	assignments, _ := p.st.ClientExits(r.Context())
+	assignOut := make([]map[string]any, 0, len(assignments))
+	for _, a := range assignments {
+		assignOut = append(assignOut, map[string]any{
+			"profile_id": a.ProfileID, "link_id": a.LinkID, "manual": a.Manual,
+			"reason": a.Reason, "assigned_at": unixToRFC(a.AssignedAt),
+		})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"nodes":  nodeViews,
-		"links":  links,
-		"chains": chainViews,
+		"nodes":        nodeViews,
+		"links":        links,
+		"chains":       chainViews,
+		"exit_health":  healthOut,
+		"client_exits": assignOut,
 	})
 }
 
 type createChainRequest struct {
-	Name          string  `json:"name"`
-	EntryNodeID   int64   `json:"entry_node_id"`
-	ExitNodeID    int64   `json:"exit_node_id"`
-	LinkIDs       []int64 `json:"link_ids"`
-	Mode          string  `json:"mode"`
-	OnFailure     string  `json:"on_failure"`
-	BackupChainID int64   `json:"backup_chain_id"`
+	Name          string             `json:"name"`
+	EntryNodeID   int64              `json:"entry_node_id"`
+	ExitNodeID    int64              `json:"exit_node_id"`
+	LinkIDs       []int64            `json:"link_ids"`
+	Links         []chainLinkRequest `json:"links"`
+	Balance       bool               `json:"balance"`
+	Mode          string             `json:"mode"`
+	OnFailure     string             `json:"on_failure"`
+	BackupChainID int64              `json:"backup_chain_id"`
 }
 
 func (p *Panel) handleChainCreate(w http.ResponseWriter, r *http.Request) {
@@ -159,8 +237,20 @@ func (p *Panel) handleChainCreate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", "некорректный запрос")
 		return
 	}
-	if req.Name == "" || len(req.LinkIDs) == 0 {
+	if req.Name == "" || (len(req.LinkIDs) == 0 && len(req.Links) == 0) {
 		writeErr(w, http.StatusBadRequest, "bad_request", "нужны имя и хотя бы одно звено")
+		return
+	}
+	reqs := req.Links
+	if len(reqs) == 0 {
+		reqs = make([]chainLinkRequest, 0, len(req.LinkIDs))
+		for _, id := range req.LinkIDs {
+			reqs = append(reqs, chainLinkRequest{LinkID: id})
+		}
+	}
+	links, err := p.chainLinksFromRequest(r.Context(), req.EntryNodeID, reqs)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_links", err.Error())
 		return
 	}
 	if req.Mode != store.ModeRUDirect && req.Mode != store.ModeBlockedOnly {
@@ -175,7 +265,13 @@ func (p *Panel) handleChainCreate(w http.ResponseWriter, r *http.Request) {
 		ExitNodeID:  req.ExitNodeID,
 		Mode:        req.Mode,
 		OnFailure:   req.OnFailure,
-		LinkIDs:     req.LinkIDs,
+		Balance:     req.Balance,
+		Links:       links,
+	}
+	for _, cl := range links {
+		if cl.Enabled {
+			created.LinkIDs = append(created.LinkIDs, cl.LinkID)
+		}
 	}
 	if req.BackupChainID > 0 {
 		if err := p.checkBackupChain(r.Context(), 0, req.EntryNodeID, req.BackupChainID); err != nil {
@@ -196,9 +292,12 @@ func (p *Panel) handleChainCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 type updateChainRequest struct {
-	Mode          string `json:"mode"`
-	OnFailure     string `json:"on_failure"`
-	BackupChainID *int64 `json:"backup_chain_id"`
+	Mode          string             `json:"mode"`
+	OnFailure     string             `json:"on_failure"`
+	BackupChainID *int64             `json:"backup_chain_id"`
+	Balance       *bool              `json:"balance"`
+	LinkIDs       []int64            `json:"link_ids"`
+	Links         []chainLinkRequest `json:"links"`
 }
 
 func (p *Panel) handleChainUpdate(w http.ResponseWriter, r *http.Request) {
@@ -222,6 +321,40 @@ func (p *Panel) handleChainUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.OnFailure == store.FailClosed || req.OnFailure == store.FailOpen {
 		chain.OnFailure = req.OnFailure
+	}
+	if req.Balance != nil {
+		chain.Balance = *req.Balance
+	}
+	if req.Links != nil || req.LinkIDs != nil {
+		reqs := req.Links
+		if reqs == nil {
+			// Короткая форма link_ids сохраняет веса уже известных звеньев.
+			known := map[int64]chainLinkRequest{}
+			for _, cl := range chain.Links {
+				known[cl.LinkID] = chainLinkRequest{LinkID: cl.LinkID, Weight: cl.Weight}
+			}
+			for _, id := range req.LinkIDs {
+				cl := known[id]
+				cl.LinkID = id
+				reqs = append(reqs, cl)
+			}
+		}
+		links, err := p.chainLinksFromRequest(r.Context(), chain.EntryNodeID, reqs)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_links", err.Error())
+			return
+		}
+		if err := p.st.SetChainLinks(r.Context(), chain.ID, links); err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal", "не удалось сохранить звенья цепочки")
+			return
+		}
+		chain.Links = links
+		chain.LinkIDs = chain.LinkIDs[:0]
+		for _, cl := range links {
+			if cl.Enabled {
+				chain.LinkIDs = append(chain.LinkIDs, cl.LinkID)
+			}
+		}
 	}
 	newBackup := chain.BackupChainID
 	if req.BackupChainID != nil {
@@ -249,6 +382,7 @@ func (p *Panel) handleChainUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"mode": chain.Mode, "on_failure": chain.OnFailure, "backup_chain_id": backupID,
+		"balance": chain.Balance, "link_ids": chain.LinkIDs,
 	})
 }
 

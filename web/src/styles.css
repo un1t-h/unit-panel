@@ -568,6 +568,27 @@ ul.plain li {
   padding: 12px;
   background: var(--bg);
 }
+.exit-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.exit-row.disabled {
+  opacity: 0.55;
+}
+.exit-row .checkbox {
+  margin-bottom: 0;
+  min-width: 180px;
+}
+.checkbox.inline-check {
+  margin-bottom: 0;
+  align-items: center;
+  white-space: nowrap;
+}
 .modal-backdrop {
   position: fixed;
   inset: 0;

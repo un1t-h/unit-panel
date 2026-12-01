@@ -324,6 +324,12 @@ func (a *Agent) execute(ctx context.Context, cmd protocol.Command) protocol.Resu
 		}
 		raw, _ := json.Marshal(protocol.LogsData{Container: args.Container, Lines: out})
 		return protocol.Result{OK: true, Data: raw}
+	case protocol.CmdExitProbe:
+		var args protocol.ExitProbeArgs
+		if len(cmd.Args) > 0 {
+			_ = json.Unmarshal(cmd.Args, &args)
+		}
+		return a.probeExit(ctx, args)
 	default:
 		return protocol.Result{Error: "операция не разрешена: " + cmd.Name}
 	}

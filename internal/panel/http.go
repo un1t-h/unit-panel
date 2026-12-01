@@ -72,6 +72,8 @@ func (p *Panel) handler() http.Handler {
 	mux.Handle("GET /api/profiles/{id}/config", p.requireSession(http.HandlerFunc(p.handleProfileConfig)))
 	mux.Handle("GET /api/profiles/{id}/qr.png", p.requireSession(http.HandlerFunc(p.handleProfileQR)))
 	mux.Handle("POST /api/profiles/{id}/share", p.requireSession(http.HandlerFunc(p.handleProfileShare)))
+	mux.Handle("PUT /api/profiles/{id}/exit", p.requireSession(http.HandlerFunc(p.handleProfileExitSet)))
+	mux.Handle("DELETE /api/profiles/{id}/exit", p.requireSession(http.HandlerFunc(p.handleProfileExitClear)))
 
 	mux.Handle("GET /api/links", p.requireSession(http.HandlerFunc(p.handleLinksList)))
 	mux.Handle("POST /api/links", p.requireSession(http.HandlerFunc(p.handleLinkCreate)))

@@ -14,11 +14,17 @@ import (
 
 // routingDocJSON — секция маршрутизации в документе ревизии.
 type routingDocJSON struct {
-	Enabled      bool                   `json:"enabled"`
-	Mode         string                 `json:"mode"`
-	FailMode     string                 `json:"fail_mode"`
-	DNSListen    string                 `json:"dns_listen"`
-	VPNSubnet    string                 `json:"vpn_subnet"`
+	Enabled   bool   `json:"enabled"`
+	Mode      string `json:"mode"`
+	FailMode  string `json:"fail_mode"`
+	DNSListen string `json:"dns_listen"`
+	VPNSubnet string `json:"vpn_subnet"`
+	// Exits — по одному выходу на включённое звено активной цепочки.
+	Exits []routingExitJSON `json:"exits"`
+	// Assignments — закрепление клиентов за выходами.
+	Assignments []routingAssignmentJSON `json:"assignments"`
+	DefaultMark int                     `json:"default_mark"`
+
 	TTContainer  string                 `json:"tt_container"`
 	TTIface      string                 `json:"tt_iface"`
 	TTTable      int                    `json:"tt_table"`
@@ -33,6 +39,24 @@ type routingDocJSON struct {
 	// AWGPort — UDP-порт AmneziaWG. Ответы клиентам обязаны идти напрямую,
 	// иначе handshake приходит к клиенту с чужого адреса и он его отбрасывает.
 	AWGPort int `json:"awg_port"`
+}
+
+// routingExitJSON — выход в секции маршрутизации.
+type routingExitJSON struct {
+	LinkID       int64  `json:"link_id"`
+	Name         string `json:"name"`
+	Container    string `json:"container"`
+	Network      string `json:"network"`
+	NetworkIP    string `json:"network_ip"`
+	Table        int    `json:"table"`
+	Mark         int    `json:"mark"`
+	EndpointAddr string `json:"endpoint_addr"`
+}
+
+// routingAssignmentJSON — клиентский адрес и метка его выхода.
+type routingAssignmentJSON struct {
+	IP   string `json:"ip"`
+	Mark int    `json:"mark"`
 }
 
 type ruleJSON struct {
@@ -63,7 +87,8 @@ func (p *Panel) buildRoutingDoc(ctx context.Context, node *store.Node) (*routing
 		}
 	}
 
-	endpoint := ""
+	exits := make([]routingExitJSON, 0, len(chain.LinkIDs))
+	markByLink := make(map[int64]int, len(chain.LinkIDs))
 	for _, linkID := range chain.LinkIDs {
 		link, err := p.st.Link(ctx, linkID)
 		if err != nil {
@@ -73,8 +98,51 @@ func (p *Panel) buildRoutingDoc(ctx context.Context, node *store.Node) (*routing
 		if err != nil {
 			continue
 		}
-		endpoint = net.JoinHostPort(exit.Address, strconv.Itoa(link.Port))
-		break
+		if _, err := exitSubnet(link.ID); err != nil {
+			return nil, err
+		}
+		mark := exitMark(link.ID)
+		markByLink[link.ID] = mark
+		exits = append(exits, routingExitJSON{
+			LinkID:       link.ID,
+			Name:         link.Name,
+			Container:    exitContainer(link.ID),
+			Network:      exitNetwork(link.ID),
+			NetworkIP:    exitNetworkIP(link.ID),
+			Table:        exitTable(link.ID),
+			Mark:         mark,
+			EndpointAddr: net.JoinHostPort(exit.Address, strconv.Itoa(link.Port)),
+		})
+	}
+	if len(exits) == 0 {
+		return &routingDocJSON{Enabled: false}, nil
+	}
+
+	// Закрепления клиентов: только профили этого входного узла и только
+	// выходы, входящие в активную цепочку. Остальные пойдут на default.
+	assignments := []routingAssignmentJSON{}
+	profiles, err := p.st.ActiveProfilesByNode(ctx, node.ID)
+	if err != nil {
+		return nil, err
+	}
+	clientExits, err := p.st.ClientExits(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byProfile := make(map[int64]store.ClientExit, len(clientExits))
+	for _, ce := range clientExits {
+		byProfile[ce.ProfileID] = ce
+	}
+	for _, prof := range profiles {
+		ce, ok := byProfile[prof.ID]
+		if !ok {
+			continue
+		}
+		mark, ok := markByLink[ce.LinkID]
+		if !ok {
+			continue
+		}
+		assignments = append(assignments, routingAssignmentJSON{IP: prof.Address, Mark: mark})
 	}
 
 	lists, err := p.st.EnabledListMeta(ctx)
@@ -96,11 +164,14 @@ func (p *Panel) buildRoutingDoc(ctx context.Context, node *store.Node) (*routing
 		FailMode:     chain.OnFailure,
 		DNSListen:    dnsListen,
 		VPNSubnet:    vpnSubnet,
-		TTContainer:  "vpnpanel-tt-client",
+		Exits:        exits,
+		Assignments:  assignments,
+		DefaultMark:  exits[0].Mark,
+		TTContainer:  exits[0].Container,
 		TTIface:      "tt0",
-		TTTable:      880,
-		Mark:         1,
-		EndpointAddr: endpoint,
+		TTTable:      exits[0].Table,
+		Mark:         exits[0].Mark,
+		EndpointAddr: exits[0].EndpointAddr,
 		LocalPorts:   p.localServePorts(),
 		AWGPort:      p.awgServicePort(ctx, node.ID),
 		TLDs:         []string{".ru", ".рф", ".su"},

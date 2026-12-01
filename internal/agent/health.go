@@ -11,10 +11,10 @@ const (
 	healthFails    = 3
 )
 
-// startHealth запускает проверку туннеля и переключение fail-режима.
+// startHealth запускает проверку каждого выхода и fail-политику по меткам.
 func (a *Agent) startHealth(ctx context.Context, cfg *routingConf) {
 	a.stopHealth()
-	if cfg == nil || cfg.TTContainer == "" {
+	if cfg == nil || len(cfg.Exits) == 0 {
 		return
 	}
 	hctx, cancel := context.WithCancel(ctx)
@@ -24,8 +24,44 @@ func (a *Agent) startHealth(ctx context.Context, cfg *routingConf) {
 	a.healthMu.Unlock()
 
 	go func() {
-		failures := 0
-		down := false
+		failures := map[int64]int{}
+		down := map[int64]bool{}
+
+		check := func() {
+			changed := false
+			for _, e := range cfg.Exits {
+				healthy := a.exitHealthy(hctx, e)
+				if healthy {
+					failures[e.LinkID] = 0
+					if down[e.LinkID] {
+						delete(down, e.LinkID)
+						changed = true
+						a.log.Info("выход восстановлен", "link", e.LinkID, "container", e.Container)
+						a.sendEvent(hctx, "link.restored", "info",
+							"Выход восстановлен", e.Container)
+					}
+					continue
+				}
+				failures[e.LinkID]++
+				if failures[e.LinkID] >= healthFails && !down[e.LinkID] {
+					down[e.LinkID] = true
+					changed = true
+					a.log.Warn("выход недоступен, включена fail-политика",
+						"link", e.LinkID, "container", e.Container, "mode", cfg.FailMode)
+					a.sendEvent(hctx, "link.down", "warning",
+						"Выход недоступен: "+cfg.FailMode, e.Container)
+				}
+			}
+			if !changed {
+				return
+			}
+			if err := a.setExitPolicy(hctx, cfg, down); err != nil {
+				a.log.Warn("не удалось применить fail-политику", "error", err)
+			}
+		}
+
+		// Первая проверка сразу: после apply не ждём полного интервала.
+		check()
 		ticker := time.NewTicker(healthInterval)
 		defer ticker.Stop()
 		for {
@@ -33,28 +69,7 @@ func (a *Agent) startHealth(ctx context.Context, cfg *routingConf) {
 			case <-hctx.Done():
 				return
 			case <-ticker.C:
-				ok := a.tunnelHealthy(hctx, cfg)
-				if ok {
-					failures = 0
-					if down {
-						if err := a.setTunnelDown(hctx, false); err == nil {
-							a.log.Info("туннель восстановлен, блокировка снята")
-							a.sendEvent(hctx, "link.restored", "info",
-								"Туннель восстановлен", cfg.TTContainer)
-						}
-						down = false
-					}
-					continue
-				}
-				failures++
-				if failures >= healthFails && !down {
-					if err := a.setTunnelDown(hctx, true); err == nil {
-						a.log.Warn("туннель недоступен, включён fail-режим", "mode", cfg.FailMode)
-						a.sendEvent(hctx, "link.down", "warning",
-							"Туннель недоступен: "+cfg.FailMode, cfg.TTContainer)
-					}
-					down = true
-				}
+				check()
 			}
 		}
 	}()
@@ -71,23 +86,25 @@ func (a *Agent) stopHealth() {
 	}
 }
 
-// tunnelHealthy проверяет контейнер клиента и доступность сервера.
-func (a *Agent) tunnelHealthy(ctx context.Context, cfg *routingConf) bool {
-	var inspect struct {
-		State struct {
-			Running bool `json:"Running"`
-		} `json:"State"`
+// exitHealthy проверяет контейнер клиента и доступность endpoint.
+func (a *Agent) exitHealthy(ctx context.Context, e exitConf) bool {
+	if e.Container != "" {
+		var inspect struct {
+			State struct {
+				Running bool `json:"Running"`
+			} `json:"State"`
+		}
+		if err := a.dockerGet(ctx, "/containers/"+e.Container+"/json", &inspect); err != nil {
+			return false
+		}
+		if !inspect.State.Running {
+			return false
+		}
 	}
-	if err := a.dockerGet(ctx, "/containers/"+cfg.TTContainer+"/json", &inspect); err != nil {
-		return false
-	}
-	if !inspect.State.Running {
-		return false
-	}
-	if cfg.EndpointAddr == "" {
+	if e.EndpointAddr == "" {
 		return true
 	}
-	conn, err := net.DialTimeout("tcp", cfg.EndpointAddr, 3*time.Second)
+	conn, err := net.DialTimeout("tcp", e.EndpointAddr, 3*time.Second)
 	if err != nil {
 		return false
 	}

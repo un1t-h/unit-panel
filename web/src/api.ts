@@ -296,6 +296,34 @@ export type ChainItem = {
   mode: 'ru-direct' | 'blocked-only';
   on_failure: 'fail-closed' | 'fail-open';
   links: number[];
+  balance?: boolean;
+  link_meta?: ChainLinkMeta[];
+};
+
+export type ChainLinkMeta = {
+  link_id: number;
+  position: number;
+  weight: number;
+  enabled: boolean;
+};
+
+export type ExitHealth = {
+  link_id: number;
+  rtt_ms: number;
+  download_kbps: number;
+  upload_kbps: number;
+  cpu_percent: number;
+  load1: number;
+  checked_at: string;
+  error: string;
+};
+
+export type ClientExit = {
+  profile_id: number;
+  link_id: number;
+  manual: boolean;
+  reason: string;
+  assigned_at: string;
 };
 
 export type RoutingList = {

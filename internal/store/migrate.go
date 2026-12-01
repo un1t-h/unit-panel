@@ -345,6 +345,36 @@ var migrations = []migration{
 			`ALTER TABLE node ADD COLUMN public_address TEXT NOT NULL DEFAULT ''`,
 		},
 	},
+	{
+		version: 9,
+		name:    "multi-exit, balancing and health",
+		stmts: []string{
+			`ALTER TABLE chain ADD COLUMN balance INTEGER NOT NULL DEFAULT 0`,
+			`ALTER TABLE chain_link ADD COLUMN weight INTEGER NOT NULL DEFAULT 1`,
+			`ALTER TABLE chain_link ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1`,
+			`CREATE TABLE client_exit (
+				profile_id  INTEGER PRIMARY KEY REFERENCES profile(id) ON DELETE CASCADE,
+				link_id     INTEGER NOT NULL REFERENCES link(id) ON DELETE CASCADE,
+				assigned_at INTEGER NOT NULL,
+				reason      TEXT    NOT NULL DEFAULT '',
+				manual      INTEGER NOT NULL DEFAULT 0
+			)`,
+			`CREATE INDEX client_exit_link ON client_exit(link_id)`,
+			`CREATE TABLE exit_health (
+				link_id       INTEGER PRIMARY KEY REFERENCES link(id) ON DELETE CASCADE,
+				rtt_ms        INTEGER NOT NULL DEFAULT 0,
+				download_kbps INTEGER NOT NULL DEFAULT 0,
+				upload_kbps   INTEGER NOT NULL DEFAULT 0,
+				cpu_percent   REAL    NOT NULL DEFAULT 0,
+				load1         REAL    NOT NULL DEFAULT 0,
+				checked_at    INTEGER NOT NULL DEFAULT 0,
+				error         TEXT    NOT NULL DEFAULT ''
+			)`,
+			// Старый одиночный клиент заменяется сервисами tt-client-<linkID>,
+			// которые панель генерирует из активной цепочки.
+			`DELETE FROM service WHERE type = 'tt-client'`,
+		},
+	},
 }
 
 // SchemaVersion возвращает версию, которую ожидает бинарник.

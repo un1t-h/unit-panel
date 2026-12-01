@@ -1,22 +1,35 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, errorText, type ChainItem, type LinkItem, type NodeItem } from '../api';
+import {
+  api,
+  errorText,
+  type ChainItem,
+  type ExitHealth,
+  type LinkItem,
+  type NodeItem,
+} from '../api';
 import { t } from '../i18n';
 
 type Topology = {
   nodes: NodeItem[];
   links: LinkItem[];
   chains: ChainItem[];
+  exit_health: ExitHealth[];
 };
 
 export default function TopologyPage() {
-  const [data, setData] = useState<Topology>({ nodes: [], links: [], chains: [] });
+  const [data, setData] = useState<Topology>({ nodes: [], links: [], chains: [], exit_health: [] });
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const res = await api.get<Topology>('/api/topology');
-      setData({ nodes: res.nodes ?? [], links: res.links ?? [], chains: res.chains ?? [] });
+      setData({
+        nodes: res.nodes ?? [],
+        links: res.links ?? [],
+        chains: res.chains ?? [],
+        exit_health: res.exit_health ?? [],
+      });
       setError('');
     } catch (e) {
       setError(errorText(e));
@@ -123,7 +136,15 @@ export default function TopologyPage() {
         ) : (
           <div className="stack">
             {data.chains.map((c) => (
-              <ChainRow key={c.id} chain={c} chains={data.chains} onChanged={load} onError={setError} />
+              <ChainRow
+                key={c.id}
+                chain={c}
+                chains={data.chains}
+                links={data.links}
+                health={data.exit_health}
+                onChanged={load}
+                onError={setError}
+              />
             ))}
           </div>
         )}
@@ -140,20 +161,33 @@ export default function TopologyPage() {
 function ChainRow({
   chain,
   chains,
+  links,
+  health,
   onChanged,
   onError,
 }: {
   chain: ChainItem;
   chains: ChainItem[];
+  links: LinkItem[];
+  health: ExitHealth[];
   onChanged: () => Promise<void>;
   onError: (s: string) => void;
 }) {
+  const meta = chain.link_meta ?? chain.links.map((id, i) => ({
+    link_id: id,
+    position: i,
+    weight: 1,
+    enabled: true,
+  }));
+  const [addID, setAddID] = useState(0);
+
   const update = async (patch: Record<string, unknown>) => {
     try {
       await api.put(`/api/chains/${chain.id}`, {
         mode: chain.mode,
         on_failure: chain.on_failure,
         backup_chain_id: chain.backup_chain_id ?? 0,
+        balance: chain.balance ?? false,
         ...patch,
       });
       await onChanged();
@@ -161,6 +195,39 @@ function ChainRow({
       onError(errorText(e));
     }
   };
+
+  const setLinks = (next: typeof meta) =>
+    update({
+      links: next.map((m, i) => ({ link_id: m.link_id, weight: m.weight, enabled: m.enabled, position: i })),
+    });
+
+  const toggleExit = (linkID: number) =>
+    setLinks(meta.map((m) => (m.link_id === linkID ? { ...m, enabled: !m.enabled } : m)));
+
+  const changeWeight = (linkID: number, weight: number) =>
+    setLinks(meta.map((m) => (m.link_id === linkID ? { ...m, weight } : m)));
+
+  const removeExit = (linkID: number) => {
+    if (meta.length <= 1) {
+      onError(t('topology.exits.last'));
+      return;
+    }
+    void setLinks(meta.filter((m) => m.link_id !== linkID));
+  };
+
+  const addable = links.filter(
+    (l) => l.entry_node_id === chain.entry_node_id && !meta.some((m) => m.link_id === l.id),
+  );
+
+  const addExit = () => {
+    if (!addID) return;
+    void setLinks([...meta, { link_id: addID, position: meta.length, weight: 1, enabled: true }]);
+    setAddID(0);
+  };
+
+  const healthFor = (linkID: number) => health.find((h) => h.link_id === linkID);
+  const linkName = (linkID: number) => links.find((l) => l.id === linkID)?.name ?? `#${linkID}`;
+  const linkExit = (linkID: number) => links.find((l) => l.id === linkID)?.exit_name ?? '';
 
   // Резервом может быть цепочка с тем же входным узлом и другим выходным.
   const backupOptions = chains.filter(
@@ -172,15 +239,19 @@ function ChainRow({
       <div className="row between">
         <div>
           <strong>{chain.name}</strong>
-          <div className="muted small">{t('topology.chain_links', { n: chain.links.length })}</div>
+          <div className="muted small">
+            {t('topology.chain_links', { n: meta.filter((m) => m.enabled).length })}
+          </div>
         </div>
         <div className="row gap">
           {chain.active && <span className="badge ok">{t('topology.active')}</span>}
+          {chain.balance && <span className="badge info">{t('topology.balance.on')}</span>}
           <span className={`badge ${chain.on_failure === 'fail-open' ? 'warning' : 'ok'}`}>
             {chain.on_failure}
           </span>
         </div>
       </div>
+
       <div className="row gap wrap">
         <label className="field inline-field">
           <span className="label">{t('topology.mode')}</span>
@@ -210,7 +281,85 @@ function ChainRow({
             ))}
           </select>
         </label>
+        <label className="checkbox inline-check">
+          <input
+            type="checkbox"
+            checked={chain.balance ?? false}
+            onChange={(e) => void update({ balance: e.target.checked })}
+          />
+          <span>{t('topology.balance')}</span>
+        </label>
       </div>
+
+      <div className="stack">
+        {meta.map((m) => {
+          const h = healthFor(m.link_id);
+          const down = !!h?.error;
+          return (
+            <div key={m.link_id} className={`exit-row ${m.enabled ? '' : 'disabled'}`}>
+              <label className="checkbox">
+                <input type="checkbox" checked={m.enabled} onChange={() => void toggleExit(m.link_id)} />
+                <span>
+                  <strong>{linkName(m.link_id)}</strong>
+                  <span className="muted small"> → {linkExit(m.link_id)}</span>
+                </span>
+              </label>
+              <span className={`badge ${down ? 'error' : h ? 'ok' : 'info'}`}>
+                {down
+                  ? t('topology.exit.down')
+                  : h
+                    ? `${Math.round(h.download_kbps / 1000)} Mbps · ${h.rtt_ms} ms`
+                    : t('topology.exit.nodata')}
+              </span>
+              {h && !down && (
+                <span className="muted small">
+                  CPU {Math.round(h.cpu_percent)}% · load {h.load1.toFixed(2)}
+                </span>
+              )}
+              {down && <span className="muted small mono">{h?.error}</span>}
+              <label className="field inline-field">
+                <span className="label">{t('topology.exit.weight')}</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  defaultValue={m.weight}
+                  onBlur={(e) => {
+                    const w = Number(e.target.value);
+                    if (w > 0 && w !== m.weight) void changeWeight(m.link_id, w);
+                  }}
+                />
+              </label>
+              <button className="ghost small" onClick={() => void removeExit(m.link_id)}>
+                {t('topology.exit.remove')}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      {addable.length > 0 && (
+        <div className="row gap wrap end">
+          <label className="field inline-field">
+            <span className="label">{t('topology.exit.add')}</span>
+            <select value={addID} onChange={(e) => setAddID(Number(e.target.value))}>
+              <option value={0}>{t('topology.exit.choose')}</option>
+              {addable.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name} → {l.exit_name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className="ghost" disabled={!addID} onClick={addExit}>
+            {t('topology.exit.add_button')}
+          </button>
+        </div>
+      )}
+
+      {chain.balance && (
+        <p className="muted small">{t('topology.balance_hint')}</p>
+      )}
       {chain.backup_chain_id ? <p className="muted small">{t('topology.backup_hint')}</p> : null}
       {chain.on_failure === 'fail-open' && <p className="warn small">{t('topology.fail_open_warn')}</p>}
     </div>

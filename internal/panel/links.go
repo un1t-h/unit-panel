@@ -23,6 +23,45 @@ const (
 	TTListenSOCKS = "socks"
 )
 
+// Параметры отдельного выхода на входном узле.
+//
+// Один link = один Docker bridge, один TT-клиент, одна таблица и метка.
+// linkID ограничен 254: из него строится 172.30.<linkID>.0/24.
+const (
+	exitBaseTable     = 880
+	exitBaseMark      = 0x10
+	exitNetworkPrefix = "vpnpanel-exit-"
+	exitContainerPre  = "vpnpanel-tt-client-"
+	maxExitLinkID     = 254
+)
+
+func exitNetwork(linkID int64) string {
+	return exitNetworkPrefix + strconv.FormatInt(linkID, 10)
+}
+
+func exitContainer(linkID int64) string {
+	return exitContainerPre + strconv.FormatInt(linkID, 10)
+}
+
+func exitSubnet(linkID int64) (string, error) {
+	if linkID <= 0 || linkID > maxExitLinkID {
+		return "", fmt.Errorf("идентификатор звена %d вне диапазона 1..%d для сети выхода", linkID, maxExitLinkID)
+	}
+	return fmt.Sprintf("172.30.%d.0/24", linkID), nil
+}
+
+func exitNetworkIP(linkID int64) string {
+	return fmt.Sprintf("172.30.%d.2", linkID)
+}
+
+func exitTable(linkID int64) int {
+	return exitBaseTable + int(linkID)
+}
+
+func exitMark(linkID int64) int {
+	return exitBaseMark + int(linkID)
+}
+
 // ttServiceConfig — параметры сервисов TrustTunnel в базе.
 type ttServiceConfig struct {
 	Hostname     string `json:"hostname"` // адрес, который видит клиент (SNI и SAN)
@@ -100,10 +139,6 @@ func (p *Panel) CreateLink(ctx context.Context, name string, entryID, exitID int
 	}
 
 	if err := p.ensureTTServer(ctx, exit, port, allowPrivate); err != nil {
-		_ = p.st.DeleteLink(ctx, link.ID)
-		return nil, err
-	}
-	if err := p.ensureTTClient(ctx, entry, exit, port, link.Username, listenMode); err != nil {
 		_ = p.st.DeleteLink(ctx, link.ID)
 		return nil, err
 	}
@@ -194,35 +229,30 @@ func (p *Panel) issueTTServerCert(ctx context.Context, node *store.Node, svc *st
 	return nil
 }
 
-// ensureTTClient создаёт (или обновляет) клиент TrustTunnel на входном узле.
-func (p *Panel) ensureTTClient(ctx context.Context, entry, exit *store.Node, port int, username, listenMode string) error {
-	cfg := ttServiceConfig{
-		Hostname:   ttHostname(exit),
-		Port:       port,
-		ListenMode: listenMode,
-		Username:   username,
-		MTU:        1350,
-		ServerIP:   exit.Address,
+// renderTTClientForLink собирает конфигурацию клиента TrustTunnel для звена.
+//
+// Клиент работает в отдельной Docker-сети (свой netns): его TUN tt0 и
+// таблица 880 не пересекаются с другими выходами.
+func (p *Panel) renderTTClientForLink(ctx context.Context, link *store.Link, exit *store.Node) (map[string]string, error) {
+	pass, err := p.openSecret(link.Password)
+	if err != nil {
+		return nil, err
 	}
-	cfgJSON, _ := json.Marshal(cfg)
-
-	svc, err := p.st.NodeService(ctx, entry.ID, "tt-client")
-	if err == nil {
-		svc.Config = cfgJSON
-		return p.st.UpdateService(ctx, *svc)
+	opts := tt.ClientOptions{
+		Hostname:     ttHostname(exit),
+		Addresses:    []string{net.JoinHostPort(ttHostname(exit), strconv.Itoa(link.Port))},
+		Username:     link.Username,
+		Password:     pass,
+		Certificate:  p.ca.PEM(),
+		MTU:          1350,
+		DeviceName:   "tt0",
+		DNSUpstreams: []string{"1.1.1.1", "8.8.8.8"},
+		Killswitch:   false,
 	}
-	_, err = p.st.CreateService(ctx, store.Service{
-		NodeID:    entry.ID,
-		Type:      store.ServiceTTClient,
-		Name:      "tt-client",
-		Port:      0,
-		Proto:     "tcp",
-		MTU:       1350,
-		State:     "desired",
-		Container: "vpnpanel-tt-client",
-		Config:    cfgJSON,
-	})
-	return err
+	// Имя для SNI не существует в DNS: агент прописывает его в /etc/hosts.
+	return map[string]string{
+		"trusttunnel_client.toml": tt.ClientConfig(opts),
+	}, nil
 }
 
 // renderTTServer собирает файлы endpoint из активных звеньев узла.
@@ -273,60 +303,6 @@ func (p *Panel) renderTTServer(ctx context.Context, node *store.Node, svc *store
 	}), nil
 }
 
-// renderTTClient собирает конфигурацию клиента TrustTunnel.
-func (p *Panel) renderTTClient(ctx context.Context, node *store.Node, svc *store.Service) (map[string]string, error) {
-	var cfg ttServiceConfig
-	if err := json.Unmarshal(svc.Config, &cfg); err != nil {
-		return nil, err
-	}
-	link, err := p.findEntryLink(ctx, node.ID, cfg.Username)
-	if err != nil {
-		return nil, err
-	}
-	pass, err := p.openSecret(link.Password)
-	if err != nil {
-		return nil, err
-	}
-
-	listenMode := cfg.ListenMode
-	if listenMode == "" {
-		listenMode = TTListenTUN
-	}
-	opts := tt.ClientOptions{
-		Hostname:     cfg.Hostname,
-		Addresses:    []string{net.JoinHostPort(cfg.Hostname, strconv.Itoa(cfg.Port))},
-		Username:     link.Username,
-		Password:     pass,
-		Certificate:  p.ca.PEM(),
-		MTU:          cfg.MTU,
-		DeviceName:   "tt0",
-		DNSUpstreams: []string{"1.1.1.1", "8.8.8.8"},
-		Killswitch:   false,
-	}
-	if listenMode == TTListenSOCKS {
-		opts.SocksListen = "127.0.0.1:1080"
-	}
-	// Имя для SNI не существует в DNS: прописываем его в /etc/hosts контейнера.
-	_ = cfg.ServerIP
-	return map[string]string{
-		"trusttunnel_client.toml": tt.ClientConfig(opts),
-	}, nil
-}
-
-// findEntryLink ищет звено входного узла по имени пользователя.
-func (p *Panel) findEntryLink(ctx context.Context, entryID int64, username string) (*store.Link, error) {
-	links, err := p.st.LinksByNode(ctx, entryID)
-	if err != nil {
-		return nil, err
-	}
-	for i := range links {
-		if links[i].EntryNodeID == entryID && (username == "" || links[i].Username == username) {
-			return &links[i], nil
-		}
-	}
-	return nil, errors.New("для клиента не найдено звено")
-}
-
 // DeleteLink удаляет звено и связанные сервисы, если других звеньев нет.
 func (p *Panel) DeleteLink(ctx context.Context, id int64) error {
 	link, err := p.st.Link(ctx, id)
@@ -351,20 +327,8 @@ func (p *Panel) DeleteLink(ctx context.Context, id int64) error {
 			_ = p.st.DeleteService(ctx, svc.ID)
 		}
 	}
-	// tt-client общий на входной узел: удалять его можно только если с этого
-	// узла больше нет ни одного звена, иначе сломаются остальные цепочки.
-	restEntry, _ := p.st.LinksByNode(ctx, link.EntryNodeID)
-	entryStillUsed := false
-	for _, l := range restEntry {
-		if l.EntryNodeID == link.EntryNodeID {
-			entryStillUsed = true
-		}
-	}
-	if !entryStillUsed {
-		if svc, err := p.st.NodeService(ctx, link.EntryNodeID, "tt-client"); err == nil {
-			_ = p.st.DeleteService(ctx, svc.ID)
-		}
-	}
+	// Клиенты TrustTunnel генерируются из цепочки: после удаления звена
+	// ревизия входного узла больше не содержит tt-client-<linkID>.
 	for _, nodeID := range []int64{link.ExitNodeID, link.EntryNodeID} {
 		if _, err := p.ApplyNode(ctx, nodeID); err != nil {
 			p.log.Warn("узел не обновился после удаления звена", "node", nodeID, "error", err)

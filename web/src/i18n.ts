@@ -260,6 +260,18 @@ const ru = {
   'topology.backup.none': 'без резерва',
   'topology.backup_hint': 'Если выходной узел перестанет отвечать, панель сама переключится на резервную цепочку и вернётся обратно, когда основная оживёт.',
   'topology.hint': 'Цепочка применяется на входном узле автоматически; статус и ревизия видны в карточке узла.',
+  'topology.balance': 'Балансировка',
+  'topology.balance.on': 'балансировка',
+  'topology.balance_hint':
+    'Клиенты распределяются по выходам по измеренной скорости и загрузке. Переключение клиента может разорвать его сессию.',
+  'topology.exits.last': 'В цепочке должно остаться хотя бы одно звено.',
+  'topology.exit.add': 'Добавить выход',
+  'topology.exit.choose': 'выберите звено',
+  'topology.exit.add_button': 'Добавить',
+  'topology.exit.remove': 'Убрать',
+  'topology.exit.weight': 'Вес',
+  'topology.exit.nodata': 'нет данных',
+  'topology.exit.down': 'недоступен',
 
   'routing.title': 'Маршрутизация',
   'routing.probe': 'Куда пойдёт этот домен или адрес',

@@ -28,6 +28,7 @@ const (
 	CmdApply          = "apply"
 	CmdRollback       = "rollback"
 	CmdPanelEndpoints = "panel.endpoints"
+	CmdExitProbe      = "exit.probe"
 )
 
 // Envelope — конверт любого сообщения.
@@ -126,4 +127,19 @@ type LogsArgs struct {
 type LogsData struct {
 	Container string `json:"container"`
 	Lines     string `json:"lines"`
+}
+
+// ExitProbeArgs — параметры проверки выхода.
+type ExitProbeArgs struct {
+	Mark       int    `json:"mark"`
+	URL        string `json:"url"`
+	TimeoutSec int    `json:"timeout_sec"`
+}
+
+// ExitProbeData — результат проверки выхода.
+type ExitProbeData struct {
+	RTTMs        int    `json:"rtt_ms"`
+	DownloadKbps int    `json:"download_kbps"`
+	Bytes        int64  `json:"bytes"`
+	Error        string `json:"error,omitempty"`
 }

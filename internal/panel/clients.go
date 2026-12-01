@@ -100,7 +100,7 @@ func (p *Panel) addProfile(ctx context.Context, clientID, nodeID int64, obfuscat
 	}
 	_ = obfJSON
 
-	return p.st.CreateProfile(ctx, store.Profile{
+	prof, err := p.st.CreateProfile(ctx, store.Profile{
 		ClientID:     clientID,
 		NodeID:       nodeID,
 		Protocol:     store.ServiceAWG,
@@ -110,6 +110,12 @@ func (p *Panel) addProfile(ctx context.Context, clientID, nodeID int64, obfuscat
 		PrivateKey:   encPriv,
 		Obfuscation:  obfuscation,
 	})
+	if err != nil {
+		return nil, err
+	}
+	// При включённой балансировке новый клиент сразу получает выход.
+	p.assignNewProfile(ctx, prof)
+	return prof, nil
 }
 
 // profileObfuscation восстанавливает детерминированные параметры обфускации профиля.

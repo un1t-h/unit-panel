@@ -197,6 +197,8 @@ func (p *Panel) Serve(ctx context.Context) error {
 	go p.statsLoop2(ctx)
 	go p.listsLoop(ctx)
 	go p.startFailover(ctx)
+	go p.startReconcile(ctx)
+	go p.startBalancer(ctx)
 	go p.backupLoop(ctx)
 
 	for {

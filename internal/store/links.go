@@ -35,11 +35,24 @@ type Chain struct {
 	ExitNodeID  int64
 	Mode        string // ru-direct | blocked-only
 	OnFailure   string // fail-closed | fail-open
+	// Balance включает распределение клиентов между включёнными звеньями.
+	Balance bool
 	// BackupChainID — цепочка, на которую переключаемся при обрыве (NULL — нет резерва).
 	BackupChainID sql.NullInt64
 	CreatedAt     int64
 	UpdatedAt     int64
-	LinkIDs       []int64
+	// Links — звенья цепочки с весом и признаком включения.
+	Links []ChainLink
+	// LinkIDs — только включённые звенья в порядке позиции (удобно для маршрутизации).
+	LinkIDs []int64
+}
+
+// ChainLink — звено в составе цепочки.
+type ChainLink struct {
+	LinkID   int64
+	Position int
+	Weight   int
+	Enabled  bool
 }
 
 // Режимы маршрутизации и поведения при обрыве (ТЗ §8, §9).
@@ -144,9 +157,9 @@ func (s *Store) CreateChain(ctx context.Context, c Chain) (*Chain, error) {
 		backup = c.BackupChainID.Int64
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO chain
-		(name, entry_node_id, exit_node_id, mode, on_failure, backup_chain_id, created_at, updated_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.Name, c.EntryNodeID, c.ExitNodeID, c.Mode, c.OnFailure, backup, ts, ts)
+		(name, entry_node_id, exit_node_id, mode, on_failure, backup_chain_id, balance, created_at, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.Name, c.EntryNodeID, c.ExitNodeID, c.Mode, c.OnFailure, backup, boolInt(c.Balance), ts, ts)
 	if err != nil {
 		return nil, err
 	}
@@ -154,9 +167,10 @@ func (s *Store) CreateChain(ctx context.Context, c Chain) (*Chain, error) {
 	if err != nil {
 		return nil, err
 	}
-	for i, linkID := range c.LinkIDs {
+	for _, cl := range normalizeChainLinks(c) {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO chain_link(chain_id, link_id, position) VALUES(?, ?, ?)`, id, linkID, i); err != nil {
+			`INSERT INTO chain_link(chain_id, link_id, position, weight, enabled) VALUES(?, ?, ?, ?, ?)`,
+			id, cl.LinkID, cl.Position, cl.Weight, boolInt(cl.Enabled)); err != nil {
 			return nil, err
 		}
 	}
@@ -166,31 +180,60 @@ func (s *Store) CreateChain(ctx context.Context, c Chain) (*Chain, error) {
 	return s.Chain(ctx, id)
 }
 
+// normalizeChainLinks приводит список звеньев к явному виду.
+// Если задан Links, он имеет приоритет; LinkIDs — короткая форма для старых вызовов.
+func normalizeChainLinks(c Chain) []ChainLink {
+	if len(c.Links) > 0 {
+		out := make([]ChainLink, 0, len(c.Links))
+		for i, cl := range c.Links {
+			cl.Position = i
+			if cl.Weight <= 0 {
+				cl.Weight = 1
+			}
+			out = append(out, cl)
+		}
+		return out
+	}
+	out := make([]ChainLink, 0, len(c.LinkIDs))
+	for i, id := range c.LinkIDs {
+		out = append(out, ChainLink{LinkID: id, Position: i, Weight: 1, Enabled: true})
+	}
+	return out
+}
+
 // Chain возвращает цепочку со списком звеньев.
 func (s *Store) Chain(ctx context.Context, id int64) (*Chain, error) {
 	var c Chain
+	var balance int
 	err := s.db.QueryRowContext(ctx, `SELECT id, name, entry_node_id, exit_node_id, mode, on_failure,
-		backup_chain_id, created_at, updated_at FROM chain WHERE id = ?`, id).
+		backup_chain_id, balance, created_at, updated_at FROM chain WHERE id = ?`, id).
 		Scan(&c.ID, &c.Name, &c.EntryNodeID, &c.ExitNodeID, &c.Mode, &c.OnFailure,
-			&c.BackupChainID, &c.CreatedAt, &c.UpdatedAt)
+			&c.BackupChainID, &balance, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
+	c.Balance = balance == 1
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT link_id FROM chain_link WHERE chain_id = ? ORDER BY position`, id)
+		`SELECT link_id, position, weight, enabled FROM chain_link
+		 WHERE chain_id = ? ORDER BY position, link_id`, id)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var l int64
-		if err := rows.Scan(&l); err != nil {
+		var cl ChainLink
+		var enabled int
+		if err := rows.Scan(&cl.LinkID, &cl.Position, &cl.Weight, &enabled); err != nil {
 			return nil, err
 		}
-		c.LinkIDs = append(c.LinkIDs, l)
+		cl.Enabled = enabled == 1
+		c.Links = append(c.Links, cl)
+		if cl.Enabled {
+			c.LinkIDs = append(c.LinkIDs, cl.LinkID)
+		}
 	}
 	return &c, rows.Err()
 }
@@ -224,16 +267,43 @@ func (s *Store) Chains(ctx context.Context) ([]Chain, error) {
 	return out, nil
 }
 
-// UpdateChain сохраняет режим, поведение при обрыве и резервную цепочку.
+// UpdateChain сохраняет режим, балансировку, поведение при обрыве и резервную цепочку.
 func (s *Store) UpdateChain(ctx context.Context, c Chain) error {
 	var backup any
 	if c.BackupChainID.Valid {
 		backup = c.BackupChainID.Int64
 	}
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE chain SET mode = ?, on_failure = ?, backup_chain_id = ?, updated_at = ? WHERE id = ?`,
-		c.Mode, c.OnFailure, backup, now(), c.ID)
+		`UPDATE chain SET mode = ?, on_failure = ?, backup_chain_id = ?, balance = ?, updated_at = ? WHERE id = ?`,
+		c.Mode, c.OnFailure, backup, boolInt(c.Balance), now(), c.ID)
 	return err
+}
+
+// SetChainLinks заменяет состав цепочки: порядок, веса и включение звеньев.
+func (s *Store) SetChainLinks(ctx context.Context, chainID int64, links []ChainLink) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM chain_link WHERE chain_id = ?`, chainID); err != nil {
+		return err
+	}
+	for i, cl := range links {
+		weight := cl.Weight
+		if weight <= 0 {
+			weight = 1
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO chain_link(chain_id, link_id, position, weight, enabled) VALUES(?, ?, ?, ?, ?)`,
+			chainID, cl.LinkID, i, weight, boolInt(cl.Enabled)); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE chain SET updated_at = ? WHERE id = ?`, now(), chainID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ActiveChain возвращает цепочку, включённую для входного узла после переключения.

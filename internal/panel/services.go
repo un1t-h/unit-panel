@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -189,6 +190,51 @@ func (p *Panel) renderAWGConfig(ctx context.Context, node *store.Node, svc *stor
 	return awg.ServerConfig(iface, peers, svc.Subnet), nil
 }
 
+// ttClientDocs собирает по одному клиенту TrustTunnel на каждое включённое
+// звено активной цепочки входного узла.
+func (p *Panel) ttClientDocs(ctx context.Context, chain *store.Chain) ([]serviceDoc, error) {
+	out := make([]serviceDoc, 0, len(chain.LinkIDs))
+	for _, linkID := range chain.LinkIDs {
+		link, err := p.st.Link(ctx, linkID)
+		if err != nil {
+			continue
+		}
+		exit, err := p.st.Node(ctx, link.ExitNodeID)
+		if err != nil {
+			continue
+		}
+		subnet, err := exitSubnet(link.ID)
+		if err != nil {
+			return nil, err
+		}
+		files, err := p.renderTTClientForLink(ctx, link, exit)
+		if err != nil {
+			return nil, err
+		}
+		name := "tt-client-" + strconv.FormatInt(link.ID, 10)
+		out = append(out, serviceDoc{
+			Name:          name,
+			Type:          store.ServiceTTClient,
+			Image:         "vpnpanel-tt-client:" + version.Version,
+			ImageFiles:    ttImageFiles(false),
+			Files:         files,
+			Container:     exitContainer(link.ID),
+			NetworkMode:   exitNetwork(link.ID),
+			Network:       exitNetwork(link.ID),
+			NetworkSubnet: subnet,
+			NetworkIP:     exitNetworkIP(link.ID),
+			Sysctls:       map[string]string{"net.ipv4.ip_forward": "1"},
+			CapAdd:        []string{"NET_ADMIN", "NET_RAW"},
+			Devices:       []string{"/dev/net/tun"},
+			Binds:         []string{"/opt/vpnpanel/services/" + name + ":/config:ro"},
+			ExtraHosts:    []string{ttHostname(exit) + ":" + exit.Address},
+			Labels:        map[string]string{"vpnpanel.type": store.ServiceTTClient},
+			Restart:       "unless-stopped",
+		})
+	}
+	return out, nil
+}
+
 // buildRevisionDoc собирает документ ревизии для узла.
 func (p *Panel) buildRevisionDoc(ctx context.Context, node *store.Node) ([]byte, error) {
 	services, err := p.st.NodeServices(ctx, node.ID)
@@ -237,22 +283,24 @@ func (p *Panel) buildRevisionDoc(ctx context.Context, node *store.Node) ([]byte,
 			spec.ImageFiles = ttImageFiles(true)
 			spec.Files = files
 			ttContainerSpec(&spec, &svc, true)
-		case store.ServiceTTClient:
-			files, err := p.renderTTClient(ctx, node, &svc)
-			if err != nil {
-				return nil, err
-			}
-			spec.ImageFiles = ttImageFiles(false)
-			spec.Files = files
-			ttContainerSpec(&spec, &svc, false)
-			var ttCfg ttServiceConfig
-			if err := json.Unmarshal(svc.Config, &ttCfg); err == nil && ttCfg.ServerIP != "" {
-				spec.ExtraHosts = []string{ttCfg.Hostname + ":" + ttCfg.ServerIP}
-			}
 		default:
 			continue
 		}
 		doc.Services = append(doc.Services, spec)
+	}
+
+	// Клиенты TrustTunnel генерируются из активной цепочки: по одному
+	// контейнеру/сети/таблице на каждое включённое звено.
+	chains, err := p.st.Chains(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if chain := p.activeChainFor(ctx, node.ID, chains); chain != nil {
+		clients, err := p.ttClientDocs(ctx, chain)
+		if err != nil {
+			return nil, err
+		}
+		doc.Services = append(doc.Services, clients...)
 	}
 
 	if rd, rerr := p.buildRoutingDoc(ctx, node); rerr == nil && rd != nil && rd.Enabled {
@@ -269,22 +317,26 @@ func (p *Panel) buildRevisionDoc(ctx context.Context, node *store.Node) ([]byte,
 
 // serviceDoc — сервис в документе ревизии (совпадает с agent.ServiceSpec).
 type serviceDoc struct {
-	Name        string            `json:"name"`
-	Type        string            `json:"type"`
-	Image       string            `json:"image"`
-	ImageFiles  map[string]string `json:"image_files,omitempty"`
-	Files       map[string]string `json:"files"`
-	Container   string            `json:"container"`
-	NetworkMode string            `json:"network_mode"`
-	CapAdd      []string          `json:"cap_add"`
-	Devices     []string          `json:"devices"`
-	Binds       []string          `json:"binds"`
-	ExtraHosts  []string          `json:"extra_hosts,omitempty"`
-	Env         map[string]string `json:"env"`
-	Healthcheck []string          `json:"healthcheck"`
-	Labels      map[string]string `json:"labels"`
-	Ports       []string          `json:"ports"`
-	Restart     string            `json:"restart"`
+	Name          string            `json:"name"`
+	Type          string            `json:"type"`
+	Image         string            `json:"image"`
+	ImageFiles    map[string]string `json:"image_files,omitempty"`
+	Files         map[string]string `json:"files"`
+	Container     string            `json:"container"`
+	NetworkMode   string            `json:"network_mode"`
+	Network       string            `json:"network,omitempty"`
+	NetworkSubnet string            `json:"network_subnet,omitempty"`
+	NetworkIP     string            `json:"network_ip,omitempty"`
+	Sysctls       map[string]string `json:"sysctls,omitempty"`
+	CapAdd        []string          `json:"cap_add"`
+	Devices       []string          `json:"devices"`
+	Binds         []string          `json:"binds"`
+	ExtraHosts    []string          `json:"extra_hosts,omitempty"`
+	Env           map[string]string `json:"env"`
+	Healthcheck   []string          `json:"healthcheck"`
+	Labels        map[string]string `json:"labels"`
+	Ports         []string          `json:"ports"`
+	Restart       string            `json:"restart"`
 }
 
 // ApplyNode собирает ревизию и применяет её на узле.

@@ -129,27 +129,6 @@ func (p *Panel) switchChain(ctx context.Context, from, to *store.Chain, toBackup
 	if err != nil {
 		return
 	}
-	var link *store.Link
-	for _, linkID := range to.LinkIDs {
-		l, err := p.st.Link(ctx, linkID)
-		if err != nil {
-			continue
-		}
-		link = l
-		break
-	}
-	if link == nil {
-		return
-	}
-	exit, err := p.st.Node(ctx, link.ExitNodeID)
-	if err != nil {
-		return
-	}
-
-	if err := p.ensureTTClient(ctx, entry, exit, link.Port, link.Username, TTListenTUN); err != nil {
-		p.log.Warn("не удалось переключить клиент TrustTunnel", "error", err)
-		return
-	}
 	if toBackup {
 		_ = p.st.SetActiveChain(ctx, entry.ID, to.ID, reason)
 	} else {

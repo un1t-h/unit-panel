@@ -27,15 +27,21 @@ type ServiceSpec struct {
 	Files       map[string]string `json:"files"`
 	Container   string            `json:"container"`
 	NetworkMode string            `json:"network_mode"`
-	CapAdd      []string          `json:"cap_add"`
-	Devices     []string          `json:"devices"`
-	Binds       []string          `json:"binds"`
-	ExtraHosts  []string          `json:"extra_hosts,omitempty"`
-	Env         map[string]string `json:"env"`
-	Healthcheck []string          `json:"healthcheck"`
-	Labels      map[string]string `json:"labels"`
-	Ports       []string          `json:"ports"`
-	Restart     string            `json:"restart"`
+	// Network, NetworkSubnet и NetworkIP описывают отдельную Docker-сеть
+	// для контейнера (один выход = одна сеть = один статический адрес).
+	Network       string            `json:"network,omitempty"`
+	NetworkSubnet string            `json:"network_subnet,omitempty"`
+	NetworkIP     string            `json:"network_ip,omitempty"`
+	Sysctls       map[string]string `json:"sysctls,omitempty"`
+	CapAdd        []string          `json:"cap_add"`
+	Devices       []string          `json:"devices"`
+	Binds         []string          `json:"binds"`
+	ExtraHosts    []string          `json:"extra_hosts,omitempty"`
+	Env           map[string]string `json:"env"`
+	Healthcheck   []string          `json:"healthcheck"`
+	Labels        map[string]string `json:"labels"`
+	Ports         []string          `json:"ports"`
+	Restart       string            `json:"restart"`
 }
 
 // ApplyRequest — документ ревизии.
@@ -73,8 +79,12 @@ const (
 func (a *Agent) applyRevision(ctx context.Context, req ApplyRequest) applyResultEnvelope {
 	res := ApplyResult{Revision: req.Revision}
 	keep := map[string]bool{}
+	networks := map[string]bool{}
 
 	for _, svc := range req.Services {
+		if svc.Network != "" {
+			networks[svc.Network] = true
+		}
 		st := a.applyService(ctx, svc)
 		keep[st.Container] = true
 		res.Services = append(res.Services, st)
@@ -93,6 +103,9 @@ func (a *Agent) applyRevision(ctx context.Context, req ApplyRequest) applyResult
 			a.log.Info("удалён лишний контейнер", "container", name)
 		}
 	}
+
+	// Сети удаляются после контейнеров: иначе Docker откажет из-за активных endpoint'ов.
+	a.cleanupNetworks(ctx, networks)
 
 	// Маршрутизация применяется после сервисов: правила ссылаются на их интерфейсы.
 	if err := a.applyRouting(ctx, req.Routing); err != nil {
@@ -121,6 +134,12 @@ func (a *Agent) applyService(ctx context.Context, svc ServiceSpec) ServiceState 
 	}
 	if len(svc.ImageFiles) > 0 {
 		if err := a.ensureImage(ctx, svc); err != nil {
+			st.State, st.Error = "failed", err.Error()
+			return st
+		}
+	}
+	if svc.Network != "" {
+		if err := a.ensureNetwork(ctx, svc.Network, svc.NetworkSubnet); err != nil {
 			st.State, st.Error = "failed", err.Error()
 			return st
 		}
@@ -241,6 +260,67 @@ func (a *Agent) ensureImage(ctx context.Context, svc ServiceSpec) error {
 	return nil
 }
 
+// ensureNetwork создаёт Docker-сеть выхода с заданной подсетью.
+func (a *Agent) ensureNetwork(ctx context.Context, name, subnet string) error {
+	var inspect struct {
+		Name string `json:"Name"`
+		IPAM struct {
+			Config []struct {
+				Subnet string `json:"Subnet"`
+			} `json:"Config"`
+		} `json:"IPAM"`
+	}
+	if err := a.dockerGet(ctx, "/networks/"+url.PathEscape(name), &inspect); err == nil {
+		if subnet != "" && len(inspect.IPAM.Config) > 0 && inspect.IPAM.Config[0].Subnet != subnet {
+			return fmt.Errorf("сеть %s уже существует с подсетью %s, ожидалась %s",
+				name, inspect.IPAM.Config[0].Subnet, subnet)
+		}
+		return nil
+	}
+	body := map[string]any{
+		"Name":   name,
+		"Driver": "bridge",
+		"Labels": map[string]string{labelManaged: "true"},
+		"IPAM": map[string]any{
+			"Driver": "default",
+			"Config": []map[string]string{{"Subnet": subnet}},
+		},
+	}
+	if err := a.dockerJSON(ctx, http.MethodPost, "/networks/create", body, nil); err != nil {
+		// Сеть могла быть создана параллельно; повторная проверка решает гонку.
+		if err2 := a.dockerGet(ctx, "/networks/"+url.PathEscape(name), &inspect); err2 == nil {
+			return nil
+		}
+		return fmt.Errorf("создание сети %s: %w", name, err)
+	}
+	a.log.Info("создана сеть выхода", "network", name, "subnet", subnet)
+	return nil
+}
+
+// cleanupNetworks удаляет управляемые сети, которых больше нет в документе.
+func (a *Agent) cleanupNetworks(ctx context.Context, keep map[string]bool) {
+	var list []struct {
+		Name string `json:"Name"`
+		ID   string `json:"Id"`
+	}
+	filter := url.QueryEscape(`{"label":["` + labelManaged + `=true"]}`)
+	if err := a.dockerGet(ctx, "/networks?filters="+filter, &list); err != nil {
+		a.log.Debug("не удалось перечислить сети", "error", err)
+		return
+	}
+	for _, n := range list {
+		if keep[n.Name] {
+			continue
+		}
+		if err := a.dockerJSON(ctx, http.MethodDelete,
+			"/networks/"+url.PathEscape(n.ID), nil, nil); err != nil {
+			a.log.Debug("сеть не удалена", "network", n.Name, "error", err)
+			continue
+		}
+		a.log.Info("удалена сеть выхода", "network", n.Name)
+	}
+}
+
 // ensureContainer создаёт или перезапускает контейнер, если конфигурация изменилась.
 func (a *Agent) ensureContainer(ctx context.Context, svc ServiceSpec, name string) (bool, error) {
 	want := configHash(svc)
@@ -313,6 +393,7 @@ func (a *Agent) ensureContainer(ctx context.Context, svc ServiceSpec, name strin
 			"NetworkMode": networkMode,
 			"CapAdd":      svc.CapAdd,
 			"Devices":     devices,
+			"Sysctls":     svc.Sysctls,
 			"RestartPolicy": map[string]any{
 				"Name": restart,
 			},
@@ -321,6 +402,15 @@ func (a *Agent) ensureContainer(ctx context.Context, svc ServiceSpec, name strin
 			"SecurityOpt":    []string{"no-new-privileges"},
 			"LogConfig":      map[string]any{"Type": "json-file", "Config": map[string]string{"max-size": "10m", "max-file": "3"}},
 		},
+	}
+	if svc.Network != "" && svc.NetworkIP != "" {
+		body["NetworkingConfig"] = map[string]any{
+			"EndpointsConfig": map[string]any{
+				svc.Network: map[string]any{
+					"IPAMConfig": map[string]string{"IPv4Address": svc.NetworkIP},
+				},
+			},
+		}
 	}
 	if len(healthcheck) > 0 {
 		body["Healthcheck"] = healthcheck
@@ -375,6 +465,11 @@ func configHash(svc ServiceSpec) string {
 	write := func(s string) { _, _ = io.WriteString(h, s); _, _ = io.WriteString(h, "\x00") }
 	write(svc.Image)
 	write(svc.NetworkMode)
+	write(svc.Network)
+	write(svc.NetworkSubnet)
+	write(svc.NetworkIP)
+	sysctls, _ := json.Marshal(svc.Sysctls)
+	write(string(sysctls))
 	write(strings.Join(svc.CapAdd, ","))
 	write(strings.Join(svc.Devices, ","))
 	write(strings.Join(svc.Binds, ","))

@@ -13,20 +13,27 @@ import (
 
 // routingConf — секция маршрутизации в документе ревизии.
 //
-// Два независимых решения:
-//   - mark 1 (proxy): пакет уходит в таблицу TT-клиента (TTTable, обычно 880);
+// Клиентский трафик получает одну из меток:
 //   - mark 2 (direct): пакет уходит в main;
-//   - mark 0: локальный/return-трафик (панель, агент, AWG, DNS, ответы из туннеля).
+//   - mark выхода (0x10 + linkID): пакет уходит в таблицу этого выхода
+//     (default via контейнер TT-клиента в отдельной Docker-сети);
+//   - mark 0: локальный/return-трафик (панель, агент, AWG, DNS).
 //
-// Явная direct-метка нужна потому, что TT-клиент добавляет правило
-// `from all lookup 880`: без своей метки и правила с меньшим pref весь
-// трафик, включая direct, уходит в туннель.
+// Старые поля (TTContainer/TTTable/Mark) сохранены как запасной вариант
+// для конфигураций без списка exits.
 type routingConf struct {
-	Enabled      bool        `json:"enabled"`
-	Mode         string      `json:"mode"`
-	FailMode     string      `json:"fail_mode"`
-	DNSListen    string      `json:"dns_listen"`
-	VPNSubnet    string      `json:"vpn_subnet"`
+	Enabled   bool   `json:"enabled"`
+	Mode      string `json:"mode"`
+	FailMode  string `json:"fail_mode"`
+	DNSListen string `json:"dns_listen"`
+	VPNSubnet string `json:"vpn_subnet"`
+	// Exits — выходные звенья активной цепочки.
+	Exits []exitConf `json:"exits"`
+	// Assignments — закрепление клиентских адресов за метками выходов.
+	Assignments []assignmentConf `json:"assignments"`
+	// DefaultMark — метка для клиентов без закрепления.
+	DefaultMark int `json:"default_mark"`
+
 	TTContainer  string      `json:"tt_container"`
 	TTIface      string      `json:"tt_iface"`
 	TTTable      int         `json:"tt_table"`
@@ -39,6 +46,23 @@ type routingConf struct {
 	LocalPorts []string `json:"local_ports"`
 	// AWGPort — UDP-порт AmneziaWG: служебные пакеты клиентам идут напрямую.
 	AWGPort int `json:"awg_port"`
+}
+
+// exitConf — один выход на входном узле.
+type exitConf struct {
+	LinkID       int64  `json:"link_id"`
+	Container    string `json:"container"`
+	Network      string `json:"network"`
+	NetworkIP    string `json:"network_ip"`
+	Table        int    `json:"table"`
+	Mark         int    `json:"mark"`
+	EndpointAddr string `json:"endpoint_addr"`
+}
+
+// assignmentConf — клиентский адрес и метка его выхода.
+type assignmentConf struct {
+	IP   string `json:"ip"`
+	Mark int    `json:"mark"`
 }
 
 // listRef — ссылка на список, который агент скачивает у панели.
@@ -60,41 +84,123 @@ const (
 	nftTable = "vpnpanel"
 	listsDir = "/opt/vpnpanel/lists"
 
-	// Приоритеты ip rule. Меньше — раньше. Значения выбраны ниже правил
-	// TT-клиента 30797–30801 и выше/рядом с нашими sport-исключениями.
-	rulePrefFailOpen = 30688 // fwmark proxy -> main, пока туннель лежит (fail-open)
+	// Приоритеты ip rule. Меньше — раньше.
+	rulePrefFailOpen = 30688 // legacy: fwmark proxy -> main (fail-open)
 	rulePrefUnmarked = 30689 // fwmark 0 -> main (локальный/return-трафик)
 	rulePrefDirect   = 30690 // fwmark direct -> main
-	rulePrefProxy    = 30691 // fwmark proxy -> таблица TT
+	rulePrefProxy    = 30691 // legacy: fwmark proxy -> таблица TT
+
+	// Per-exit правила лежат выше и не пересекаются с правилами TT-клиента
+	// (30797–30801) и портами панели (30700).
+	rulePrefExitFailOpenBase = 30900
+	rulePrefExitBase         = 31000
 
 	defaultVPNSubnet = "10.66.0.0/16"
 )
 
 const (
-	defaultMarkProxy = 1
-	defaultTTTable   = 880
+	defaultMarkProxy  = 1
+	defaultMarkDirect = 2
+	defaultTTTable    = 880
+	baseMarkExit      = 0x10
+	baseTableExit     = 880
 )
+
+// exitMark возвращает метку выхода.
+func (e exitConf) exitMark() int {
+	if e.Mark != 0 {
+		return e.Mark
+	}
+	if e.LinkID > 0 {
+		return baseMarkExit + int(e.LinkID)
+	}
+	return defaultMarkProxy
+}
+
+// exitTable возвращает таблицу маршрутизации выхода.
+func (e exitConf) exitTable() int {
+	if e.Table != 0 {
+		return e.Table
+	}
+	if e.LinkID > 0 {
+		return baseTableExit + int(e.LinkID)
+	}
+	return defaultTTTable
+}
+
+// effectiveExits возвращает exits или старую одиночную конфигурацию.
+func (cfg *routingConf) effectiveExits() []exitConf {
+	if len(cfg.Exits) > 0 {
+		return cfg.Exits
+	}
+	if cfg.Mark != 0 || cfg.TTTable != 0 {
+		return []exitConf{{
+			Container:    cfg.TTContainer,
+			Table:        cfg.TTTable,
+			Mark:         cfg.Mark,
+			EndpointAddr: cfg.EndpointAddr,
+		}}
+	}
+	return nil
+}
+
+// defaultExitMark возвращает метку выхода по умолчанию.
+func (cfg *routingConf) defaultExitMark() int {
+	if cfg.DefaultMark != 0 {
+		return cfg.DefaultMark
+	}
+	exits := cfg.effectiveExits()
+	if len(exits) > 0 {
+		return exits[0].exitMark()
+	}
+	if cfg.Mark != 0 {
+		return cfg.Mark
+	}
+	return defaultMarkProxy
+}
 
 // applyRouting приводит маршрутизацию узла к желаемому виду.
 func (a *Agent) applyRouting(ctx context.Context, cfg *routingConf) error {
+	// Останавливаем проверки до пересборки nft/маршрутов: старый health-check
+	// не должен трогать удалённую таблицу.
+	a.stopHealth()
+	a.stopDNS()
 	if cfg == nil || !cfg.Enabled {
 		a.stopDNS()
 		a.stopHealth()
+		a.clearExitRoutes(ctx, a.cfgRouting)
 		_ = a.nftRun(ctx, "delete table inet "+nftTable+"\n")
-		a.clearPolicyRules(ctx)
+		a.clearManagedRules(ctx)
+		a.cleanupLegacyHostTunnel(ctx)
 		// Даже без активной цепочки не даём TT-клиенту (если он ещё запущен)
 		// утащить весь немаркированный трафик в `from all lookup 880`.
 		_ = a.addRule(ctx, rulePrefUnmarked, "0x0/0xffffffff", "main")
 		a.setLocalPortExemptions(ctx, a.cfgRouting, false)
+		a.cfgRouting = nil
 		return nil
 	}
-	if cfg.Mark == 0 {
-		cfg.Mark = defaultMarkProxy
+	exits := cfg.effectiveExits()
+	if len(exits) == 0 {
+		return fmt.Errorf("маршрутизация включена, но выходных звеньев нет")
 	}
+	// Нормализуем метки и таблицы до проверок и рендеринга.
+	for i := range exits {
+		exits[i].Table = exits[i].exitTable()
+		exits[i].Mark = exits[i].exitMark()
+	}
+	cfg.Exits = exits
+	if cfg.DefaultMark == 0 {
+		cfg.DefaultMark = exits[0].exitMark()
+	}
+	cfg.Mark = cfg.DefaultMark
 	if cfg.TTTable == 0 {
-		cfg.TTTable = defaultTTTable
+		cfg.TTTable = exits[0].Table
 	}
 	a.cfgRouting = cfg
+
+	// Старый одиночный клиент работал в host-netns и оставлял tt0,
+	// правила 30797–30801 и таблицу 880. Новые клиенты — в отдельных netns.
+	a.cleanupLegacyHostTunnel(ctx)
 
 	if err := os.MkdirAll(listsDir, 0o700); err != nil {
 		return err
@@ -122,8 +228,8 @@ func (a *Agent) applyRouting(ctx context.Context, cfg *routingConf) error {
 	if err := a.nftRun(ctx, renderRouting(cfg)); err != nil {
 		return fmt.Errorf("nftables: %w", err)
 	}
-	// Наборы наполняются порциями: один файл с десятками тысяч элементов
-	// валит nft 1.0.6 (проверено), поэтому sets создаются пустыми.
+	// Наборы наполняются одним файлом: `nft add element` по частям ломается
+	// на пересекающихся интервалах (nft 1.0.6/1.1.3).
 	if err := a.populateSet(ctx, "direct4", directCIDR); err != nil {
 		return fmt.Errorf("набор direct4: %w", err)
 	}
@@ -131,18 +237,16 @@ func (a *Agent) applyRouting(ctx context.Context, cfg *routingConf) error {
 		return fmt.Errorf("набор proxy4: %w", err)
 	}
 
-	// Правила политики: direct и unmarked — в main, proxy — в таблицу TT.
-	// Это перекрывает `from all lookup 880`, который добавляет TT-клиент.
+	// Правила политики: unmarked — в main, direct — в main,
+	// каждая метка выхода — в свою таблицу с default via контейнер.
 	a.applyPolicyRules(ctx, cfg)
 
-	// Клиент TrustTunnel в режиме TUN заводит всё в туннель («from all lookup 880»).
-	// Ответы панели при этом уходят в туннель, и внешние соединения к ней рвутся —
-	// поэтому порты панели принудительно отправляем в основную таблицу.
+	// Ответы панели и AWG не должны уходить в туннель.
 	a.setLocalPortExemptions(ctx, cfg, true)
 
-	// Сбрасываем возможный fail-open override от прошлой ревизии: health-check
-	// добавит его заново, если туннель действительно лёг.
-	a.clearFailOpenRule(ctx)
+	// Сбрасываем fail-open/fail-closed от прошлой ревизии: health-check
+	// применит политику заново после первой проверки.
+	a.clearExitPolicy(ctx)
 
 	a.setEngine(buildEngine(cfg, directDomains, proxyDomains), cfg)
 	a.startDNS(ctx, cfg)
@@ -199,24 +303,32 @@ func validPort(port string) bool {
 // applyPolicyRules пересоздаёт наши правила политики. Повторный запуск
 // идемпотентен: старые копии с теми же pref удаляются.
 func (a *Agent) applyPolicyRules(ctx context.Context, cfg *routingConf) {
-	proxy := cfg.Mark
-	if proxy == 0 {
-		proxy = defaultMarkProxy
-	}
-	direct := proxy + 1
-	table := cfg.TTTable
-	if table == 0 {
-		table = defaultTTTable
-	}
-
-	a.clearPolicyRules(ctx)
+	a.clearManagedRules(ctx)
 
 	// unmarked -> main. Это ключевое правило: TT-клиент добавляет
 	// `from all lookup 880`, и без него любой немаркированный пакет
 	// (return-трафик, панель, агент, SSH, outer-трафик TT) уходит в туннель.
 	_ = a.addRule(ctx, rulePrefUnmarked, "0x0/0xffffffff", "main")
-	_ = a.addRule(ctx, rulePrefDirect, fmt.Sprintf("%#x", direct), "main")
-	_ = a.addRule(ctx, rulePrefProxy, fmt.Sprintf("%#x", proxy), strconv.Itoa(table))
+	_ = a.addRule(ctx, rulePrefDirect, fmt.Sprintf("%#x", defaultMarkDirect), "main")
+
+	for _, e := range cfg.Exits {
+		table := e.exitTable()
+		// Таблица выхода принадлежит нам: старые маршруты (в т.ч. на удалённый
+		// контейнер) должны исчезнуть, иначе трафик уйдёт в никуда.
+		if e.LinkID > 0 {
+			_, _ = a.exec(ctx, "ip", "route", "flush", "table", strconv.Itoa(table))
+			if out, err := a.exec(ctx, "ip", "route", "replace", "default",
+				"via", e.NetworkIP, "table", strconv.Itoa(table)); err != nil {
+				a.log.Warn("не удалось добавить маршрут выхода", "link", e.LinkID,
+					"table", table, "via", e.NetworkIP, "error", err, "output", out)
+			}
+		}
+		pref := rulePrefProxy
+		if e.LinkID > 0 {
+			pref = rulePrefExitBase + int(e.LinkID)
+		}
+		_ = a.addRule(ctx, pref, fmt.Sprintf("%#x", e.exitMark()), strconv.Itoa(table))
+	}
 }
 
 func (a *Agent) addRule(ctx context.Context, pref int, fwmark, table string) error {
@@ -229,9 +341,28 @@ func (a *Agent) addRule(ctx context.Context, pref int, fwmark, table string) err
 	return err
 }
 
-// clearPolicyRules удаляет все наши правила (сколько бы копий ни осталось).
-func (a *Agent) clearPolicyRules(ctx context.Context) {
-	for _, pref := range []int{rulePrefFailOpen, rulePrefUnmarked, rulePrefDirect, rulePrefProxy} {
+// clearManagedRules удаляет все наши правила: глобальные, per-exit и
+// устаревшие правила прежнего одиночного клиента.
+func (a *Agent) clearManagedRules(ctx context.Context) {
+	out, err := a.exec(ctx, "ip", "rule", "show")
+	if err != nil {
+		return
+	}
+	prefs := map[int]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		pref, err := strconv.Atoi(strings.TrimSuffix(fields[0], ":"))
+		if err != nil {
+			continue
+		}
+		if isManagedPref(pref) {
+			prefs[pref] = true
+		}
+	}
+	for pref := range prefs {
 		for i := 0; i < 4; i++ {
 			if _, err := a.exec(ctx, "ip", "rule", "del", "pref", strconv.Itoa(pref)); err != nil {
 				break
@@ -240,26 +371,85 @@ func (a *Agent) clearPolicyRules(ctx context.Context) {
 	}
 }
 
-// setFailOpenOverride включает/снимает правило «proxy-трафик идёт в main»,
-// пока туннель недоступен и выбран fail-open.
-func (a *Agent) setFailOpenOverride(ctx context.Context, cfg *routingConf, add bool) {
-	a.clearFailOpenRule(ctx)
-	if !add || cfg == nil {
-		return
+func isManagedPref(pref int) bool {
+	if pref >= rulePrefFailOpen && pref <= rulePrefProxy {
+		return true
 	}
-	proxy := cfg.Mark
-	if proxy == 0 {
-		proxy = defaultMarkProxy
+	if pref >= rulePrefExitFailOpenBase && pref < rulePrefExitBase+250 {
+		return true
 	}
-	_ = a.addRule(ctx, rulePrefFailOpen, fmt.Sprintf("%#x", proxy), "main")
+	return pref == 30699
 }
 
-func (a *Agent) clearFailOpenRule(ctx context.Context) {
-	for i := 0; i < 4; i++ {
-		if _, err := a.exec(ctx, "ip", "rule", "del", "pref", strconv.Itoa(rulePrefFailOpen)); err != nil {
-			break
+// clearFailOpenRules снимает только правила fail-open по меткам выходов.
+func (a *Agent) clearFailOpenRules(ctx context.Context) {
+	out, err := a.exec(ctx, "ip", "rule", "show")
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		pref, err := strconv.Atoi(strings.TrimSuffix(fields[0], ":"))
+		if err != nil || pref < rulePrefExitFailOpenBase || pref >= rulePrefExitBase {
+			continue
+		}
+		for i := 0; i < 4; i++ {
+			if _, err := a.exec(ctx, "ip", "rule", "del", "pref", strconv.Itoa(pref)); err != nil {
+				break
+			}
 		}
 	}
+}
+
+// clearExitPolicy снимает блокировки и fail-open правила всех выходов.
+func (a *Agent) clearExitPolicy(ctx context.Context) {
+	for _, chain := range []string{"vpn_block_forward", "vpn_block_output"} {
+		_, _ = a.exec(ctx, "nft", "flush", "chain", "inet", nftTable, chain)
+	}
+	a.clearFailOpenRules(ctx)
+}
+
+// clearExitRoutes удаляет таблицы маршрутов прежней конфигурации.
+func (a *Agent) clearExitRoutes(ctx context.Context, cfg *routingConf) {
+	if cfg == nil {
+		return
+	}
+	for _, e := range cfg.effectiveExits() {
+		if e.LinkID > 0 {
+			_, _ = a.exec(ctx, "ip", "route", "flush", "table", strconv.Itoa(e.exitTable()))
+		}
+	}
+}
+
+// cleanupLegacyHostTunnel убирает следы старого одиночного TT-клиента,
+// который работал в сетевом namespace хоста.
+func (a *Agent) cleanupLegacyHostTunnel(ctx context.Context) {
+	hostTT := false
+	if a.cfgRouting != nil {
+		for _, e := range a.cfgRouting.effectiveExits() {
+			if e.LinkID <= 0 {
+				hostTT = true
+			}
+		}
+	}
+	if hostTT {
+		return
+	}
+	for _, pref := range []int{30699, 30797, 30798, 30799, 30800, 30801} {
+		for i := 0; i < 4; i++ {
+			if _, err := a.exec(ctx, "ip", "rule", "del", "pref", strconv.Itoa(pref)); err != nil {
+				break
+			}
+		}
+	}
+	if _, err := a.exec(ctx, "ip", "link", "show", "tt0"); err == nil {
+		_, _ = a.exec(ctx, "ip", "link", "del", "tt0")
+		a.log.Info("удалён устаревший host-интерфейс tt0")
+	}
+	_, _ = a.exec(ctx, "ip", "route", "flush", "table", strconv.Itoa(defaultTTTable))
 }
 
 // renderRouting собирает полный текст правил nftables.
@@ -267,18 +457,9 @@ func (a *Agent) clearFailOpenRule(ctx context.Context) {
 // Отдельная таблица inet vpnpanel: чужие правила не затрагиваются, при снятии
 // маршрутизации таблица удаляется целиком.
 func renderRouting(cfg *routingConf) string {
-	proxy := cfg.Mark
-	if proxy == 0 {
-		proxy = defaultMarkProxy
-	}
-	direct := proxy + 1
-	markProxy := fmt.Sprintf("%#x", proxy)
-	markDirect := fmt.Sprintf("%#x", direct)
+	markDirect := fmt.Sprintf("%#x", defaultMarkDirect)
+	markDefault := fmt.Sprintf("%#x", cfg.defaultExitMark())
 
-	ttIface := strings.TrimSpace(cfg.TTIface)
-	if ttIface == "" {
-		ttIface = "tt0"
-	}
 	subnet := strings.TrimSpace(cfg.VPNSubnet)
 	if _, _, err := net.ParseCIDR(subnet); err != nil {
 		subnet = defaultVPNSubnet
@@ -308,19 +489,38 @@ func renderRouting(cfg *routingConf) string {
 			fmt.Fprintf(&b, "    udp sport %d meta mark set 0 return\n", cfg.AWGPort)
 			fmt.Fprintf(&b, "    udp dport %d return\n", cfg.AWGPort)
 		}
-		// Return-трафик из туннеля и всё, что адресовано клиентам VPN
-		// (return, DNS, client-to-client), обязано идти в main, а не в туннель.
-		// Ставим direct-метку явно: пакет мог прийти с чужой меткой.
-		fmt.Fprintf(&b, "    iifname %q meta mark set %s return\n", ttIface, markDirect)
+		// Всё, что адресовано клиентам VPN (return из туннеля, DNS,
+		// client-to-client), обязано идти в main, а не в туннель.
 		fmt.Fprintf(&b, "    ip daddr %s meta mark set %s return\n", subnet, markDirect)
-		// Уже помеченные пакеты (SO_MARK от TT-клиента, docker и т.п.) не трогаем.
+		// Уже помеченные пакеты (SO_MARK, docker и т.п.) не трогаем.
 		b.WriteString("    meta mark != 0 return\n")
-		b.WriteString("    ip daddr @proxy4 meta mark set " + markProxy + " return\n")
-		b.WriteString("    ip daddr @dyn_proxy4 meta mark set " + markProxy + " return\n")
+		// Явные direct-сети имеют приоритет над выбором выхода.
 		b.WriteString("    ip daddr @direct4 meta mark set " + markDirect + " return\n")
 		b.WriteString("    ip daddr @dyn_direct4 meta mark set " + markDirect + " return\n")
+
+		// В режиме ru-direct всё, что не direct, — proxy. Закрепление клиента
+		// за выходом должно сработать раньше общей proxy-метки.
 		if cfg.Mode == "ru-direct" {
-			b.WriteString("    meta mark set " + markProxy + "\n")
+			for _, a := range cfg.Assignments {
+				if net.ParseIP(a.IP) == nil || a.Mark == 0 {
+					continue
+				}
+				fmt.Fprintf(&b, "    ip saddr %s meta mark set %#x return\n", a.IP, a.Mark)
+			}
+		}
+		// В blocked-only неизвестное идёт напрямую: закрепление применяется
+		// только к адресам из proxy-наборов.
+		for _, a := range cfg.Assignments {
+			if net.ParseIP(a.IP) == nil || a.Mark == 0 {
+				continue
+			}
+			fmt.Fprintf(&b, "    ip saddr %s ip daddr @proxy4 meta mark set %#x return\n", a.IP, a.Mark)
+			fmt.Fprintf(&b, "    ip saddr %s ip daddr @dyn_proxy4 meta mark set %#x return\n", a.IP, a.Mark)
+		}
+		b.WriteString("    ip daddr @proxy4 meta mark set " + markDefault + " return\n")
+		b.WriteString("    ip daddr @dyn_proxy4 meta mark set " + markDefault + " return\n")
+		if cfg.Mode == "ru-direct" {
+			b.WriteString("    meta mark set " + markDefault + "\n")
 		} else {
 			b.WriteString("    meta mark set " + markDirect + "\n")
 		}
@@ -330,14 +530,14 @@ func renderRouting(cfg *routingConf) string {
 	writeMarkChain("vpn_mark")
 
 	// Host-originated traffic (панель, агент, SSH, TT endpoint, DNS, обновления)
-	// всегда идёт напрямую. Клиентский трафик — forwarded, его обрабатывает
-	// vpn_mark в prerouting. Так панель и агент не зависят от состояния туннеля.
+	// всегда идёт напрямую. Ненулевая метка (SO_MARK probe) сохраняется.
 	b.WriteString("  chain vpn_out {\n")
 	b.WriteString("    type filter hook output priority mangle; policy accept;\n")
+	b.WriteString("    meta mark != 0 return\n")
 	b.WriteString("    meta mark set " + markDirect + " return\n")
 	b.WriteString("  }\n\n")
 
-	// Цепочки блокировки пусты; health-check наполняет их при обрыве туннеля.
+	// Цепочки блокировки пусты; health-check наполняет их при обрыве выхода.
 	b.WriteString("  chain vpn_block_forward {\n")
 	b.WriteString("    type filter hook forward priority filter; policy accept;\n")
 	b.WriteString("  }\n")
@@ -348,43 +548,40 @@ func renderRouting(cfg *routingConf) string {
 	return b.String()
 }
 
-// setTunnelDown включает или снимает блокировку proxy-трафика (ТЗ §9).
+// setExitPolicy применяет fail-политику для упавших выходов (ТЗ §9).
 //
-// fail-closed: reject для mark 1; direct (mark 2) и локальный трафик не страдают.
-// fail-open: временное правило fwmark 1 -> main, чтобы proxy-трафик выпускался
-// напрямую, пока туннель лежит.
-func (a *Agent) setTunnelDown(ctx context.Context, down bool) error {
-	cfg := a.cfgRouting
+// fail-closed: reject для метки упавшего выхода; direct и локальный трафик
+// не страдают. fail-open: временное правило «метка -> main», чтобы трафик
+// этого выхода выпускался напрямую, пока туннель лежит.
+func (a *Agent) setExitPolicy(ctx context.Context, cfg *routingConf, down map[int64]bool) error {
 	if cfg == nil {
 		return nil
 	}
-	proxy := cfg.Mark
-	if proxy == 0 {
-		proxy = defaultMarkProxy
-	}
-	mark := fmt.Sprintf("%#x", proxy)
-
 	for _, chain := range []string{"vpn_block_forward", "vpn_block_output"} {
 		if _, err := a.exec(ctx, "nft", "flush", "chain", "inet", nftTable, chain); err != nil {
 			return err
 		}
 	}
-	// Сначала всегда снимаем прошлый fail-open override.
-	a.clearFailOpenRule(ctx)
+	a.clearFailOpenRules(ctx)
 
-	if cfg.FailMode == "fail-open" {
-		if down {
-			a.setFailOpenOverride(ctx, cfg, true)
+	for _, e := range cfg.Exits {
+		if !down[e.LinkID] {
+			continue
 		}
-		return nil
-	}
-	if !down {
-		return nil
-	}
-	for _, chain := range []string{"vpn_block_forward", "vpn_block_output"} {
-		if out, err := a.exec(ctx, "nft", "add", "rule", "inet", nftTable, chain,
-			"meta", "mark", mark, "reject"); err != nil {
-			return fmt.Errorf("%s: %w (%s)", chain, err, out)
+		mark := fmt.Sprintf("%#x", e.exitMark())
+		if cfg.FailMode == "fail-open" {
+			pref := rulePrefExitFailOpenBase + int(e.LinkID)
+			if e.LinkID <= 0 {
+				pref = rulePrefFailOpen
+			}
+			_ = a.addRule(ctx, pref, mark, "main")
+			continue
+		}
+		for _, chain := range []string{"vpn_block_forward", "vpn_block_output"} {
+			if out, err := a.exec(ctx, "nft", "add", "rule", "inet", nftTable, chain,
+				"meta", "mark", mark, "reject"); err != nil {
+				return fmt.Errorf("%s: %w (%s)", chain, err, out)
+			}
 		}
 	}
 	return nil

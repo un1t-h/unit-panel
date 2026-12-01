@@ -337,6 +337,21 @@ type NodeMetric struct {
 	Uptime     int64
 }
 
+// LatestNodeMetric возвращает последнюю точку метрик узла.
+func (s *Store) LatestNodeMetric(ctx context.Context, nodeID int64) (*NodeMetric, error) {
+	var m NodeMetric
+	err := s.db.QueryRowContext(ctx, `SELECT cpu_percent, mem_used, mem_total, disk_used,
+		disk_total, load1, uptime FROM node_metric WHERE node_id = ? ORDER BY at DESC, id DESC LIMIT 1`,
+		nodeID).Scan(&m.CPUPercent, &m.MemUsed, &m.MemTotal, &m.DiskUsed, &m.DiskTotal, &m.Load1, &m.Uptime)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &m, nil
+}
+
 // PurgeNodeMetrics удаляет метрики старше указанного времени.
 func (s *Store) PurgeNodeMetrics(ctx context.Context, olderThan int64) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM node_metric WHERE at < ?`, olderThan)
