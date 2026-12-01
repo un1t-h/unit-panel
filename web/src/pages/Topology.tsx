@@ -5,6 +5,7 @@ import {
   type ChainItem,
   type ClientExit,
   type ExitHealth,
+  type ExitSample,
   type LinkItem,
   type NodeItem,
 } from '../api';
@@ -29,6 +30,7 @@ export default function TopologyPage() {
   });
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
+  const [history, setHistory] = useState<ExitSample[]>([]);
 
   const load = useCallback(async () => {
     try {
@@ -51,6 +53,24 @@ export default function TopologyPage() {
     const id = window.setInterval(() => void load(), 10000);
     return () => window.clearInterval(id);
   }, [load]);
+
+  useEffect(() => {
+    const loadHistory = async () => {
+      const to = Math.floor(Date.now() / 1000);
+      const from = to - 6 * 3600;
+      try {
+        const res = await api.get<{ samples: ExitSample[] }>(
+          `/api/exits/history?from=${from}&to=${to}`,
+        );
+        setHistory(res.samples ?? []);
+      } catch {
+        /* история не критична */
+      }
+    };
+    void loadHistory();
+    const id = window.setInterval(() => void loadHistory(), 30000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const removeLink = async (id: number) => {
     if (!window.confirm(t('topology.link_remove_confirm'))) return;
@@ -172,6 +192,7 @@ export default function TopologyPage() {
                 links={data.links}
                 health={data.exit_health}
                 assignments={data.client_exits}
+                samples={history}
                 onChanged={load}
                 onError={setError}
               />
@@ -194,6 +215,7 @@ function ChainRow({
   links,
   health,
   assignments,
+  samples,
   onChanged,
   onError,
 }: {
@@ -202,6 +224,7 @@ function ChainRow({
   links: LinkItem[];
   health: ExitHealth[];
   assignments: ClientExit[];
+  samples: ExitSample[];
   onChanged: () => Promise<void>;
   onError: (s: string) => void;
 }) {
@@ -348,6 +371,7 @@ function ChainRow({
                   n: assignments.filter((a) => a.link_id === m.link_id).length,
                 })}
               </span>
+              <ExitSpark samples={samples.filter((s) => s.link_id === m.link_id)} />
               {h && !down && (
                 <span className="muted small">
                   CPU {Math.round(h.cpu_percent)}% · load {h.load1.toFixed(2)}
@@ -400,6 +424,25 @@ function ChainRow({
       {chain.backup_chain_id ? <p className="muted small">{t('topology.backup_hint')}</p> : null}
       {chain.on_failure === 'fail-open' && <p className="warn small">{t('topology.fail_open_warn')}</p>}
     </div>
+  );
+}
+
+function ExitSpark({ samples }: { samples: ExitSample[] }) {
+  const points = samples.slice(-72);
+  if (points.length < 2) return <span className="muted small">—</span>;
+  const max = Math.max(...points.map((s) => s.download_kbps), 1);
+  const w = 150;
+  const h = 34;
+  const step = w / Math.max(1, points.length - 1);
+  const poly = points
+    .map((s, i) => `${(i * step).toFixed(1)},${(h - (s.download_kbps / max) * (h - 4) - 2).toFixed(1)}`)
+    .join(' ');
+  const last = points[points.length - 1]!;
+  return (
+    <svg className="exit-spark" viewBox={`0 0 ${w} ${h}`} role="img" aria-label="throughput">
+      <title>{`${Math.round(last.download_kbps / 1000)} Mbps`}</title>
+      <polyline points={poly} fill="none" stroke="var(--accent)" strokeWidth="1.6" />
+    </svg>
   );
 }
 

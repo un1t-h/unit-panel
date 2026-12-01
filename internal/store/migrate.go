@@ -382,6 +382,22 @@ var migrations = []migration{
 			`ALTER TABLE profile ADD COLUMN label TEXT NOT NULL DEFAULT ''`,
 		},
 	},
+	{
+		version: 11,
+		name:    "exit health samples",
+		stmts: []string{
+			`CREATE TABLE exit_sample (
+				id            INTEGER PRIMARY KEY AUTOINCREMENT,
+				link_id       INTEGER NOT NULL REFERENCES link(id) ON DELETE CASCADE,
+				at            INTEGER NOT NULL,
+				rtt_ms        INTEGER NOT NULL DEFAULT 0,
+				download_kbps INTEGER NOT NULL DEFAULT 0,
+				cpu_percent   REAL    NOT NULL DEFAULT 0,
+				load1         REAL    NOT NULL DEFAULT 0
+			)`,
+			`CREATE INDEX exit_sample_link_at ON exit_sample(link_id, at)`,
+		},
+	},
 }
 
 // SchemaVersion возвращает версию, которую ожидает бинарник.

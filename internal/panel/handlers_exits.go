@@ -3,9 +3,39 @@ package panel
 import (
 	"net/http"
 	"strconv"
+	"time"
 
 	"vpnpanel/internal/store"
 )
+
+// handleExitHistory отдаёт историю throughput/health выходов.
+func (p *Panel) handleExitHistory(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().Unix()
+	to, err := strconv.ParseInt(r.URL.Query().Get("to"), 10, 64)
+	if err != nil || to <= 0 || to > now+300 {
+		to = now
+	}
+	from, err := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
+	if err != nil || from <= 0 || from >= to {
+		from = to - 6*3600
+	}
+	if to-from > 30*24*3600 {
+		from = to - 30*24*3600
+	}
+	samples, err := p.st.ExitSamples(r.Context(), from, to)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "не удалось прочитать историю выходов")
+		return
+	}
+	out := make([]map[string]any, 0, len(samples))
+	for _, s := range samples {
+		out = append(out, map[string]any{
+			"link_id": s.LinkID, "at": s.At, "rtt_ms": s.RTTMs,
+			"download_kbps": s.DownloadKbps, "cpu_percent": s.CPUPercent, "load1": s.Load1,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"from": from, "to": to, "samples": out})
+}
 
 // handleProfileExitSet закрепляет профиль за выходом вручную.
 func (p *Panel) handleProfileExitSet(w http.ResponseWriter, r *http.Request) {

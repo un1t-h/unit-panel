@@ -1058,3 +1058,22 @@ button:active:not(:disabled) {
     transition-duration: 1ms !important;
   }
 }
+.exit-assign {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.exit-assign select {
+  width: auto;
+  min-width: 180px;
+  padding: 5px 9px;
+  font-size: 13px;
+}
+.exit-spark {
+  width: 150px;
+  height: 34px;
+  flex: 0 0 auto;
+  overflow: visible;
+}

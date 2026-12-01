@@ -153,3 +153,51 @@ func (s *Store) UpsertExitHealth(ctx context.Context, h ExitHealth) error {
 		h.LinkID, h.RTTMs, h.DownloadKbps, h.UploadKbps, h.CPUPercent, h.Load1, h.CheckedAt, h.Error)
 	return err
 }
+
+// ExitSample — точка истории проверки выхода.
+type ExitSample struct {
+	LinkID       int64
+	At           int64
+	RTTMs        int
+	DownloadKbps int
+	CPUPercent   float64
+	Load1        float64
+}
+
+// AddExitSample сохраняет точку истории выхода.
+func (s *Store) AddExitSample(ctx context.Context, sample ExitSample) error {
+	if sample.At == 0 {
+		sample.At = now()
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO exit_sample
+		(link_id, at, rtt_ms, download_kbps, cpu_percent, load1) VALUES(?, ?, ?, ?, ?, ?)`,
+		sample.LinkID, sample.At, sample.RTTMs, sample.DownloadKbps, sample.CPUPercent, sample.Load1)
+	return err
+}
+
+// ExitSamples возвращает историю всех выходов за интервал.
+func (s *Store) ExitSamples(ctx context.Context, from, to int64) ([]ExitSample, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT link_id, at, rtt_ms, download_kbps,
+		cpu_percent, load1 FROM exit_sample WHERE at BETWEEN ? AND ?
+		ORDER BY link_id, at`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ExitSample
+	for rows.Next() {
+		var sample ExitSample
+		if err := rows.Scan(&sample.LinkID, &sample.At, &sample.RTTMs, &sample.DownloadKbps,
+			&sample.CPUPercent, &sample.Load1); err != nil {
+			return nil, err
+		}
+		out = append(out, sample)
+	}
+	return out, rows.Err()
+}
+
+// PurgeExitSamples удаляет историю старше указанного времени.
+func (s *Store) PurgeExitSamples(ctx context.Context, olderThan int64) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM exit_sample WHERE at < ?`, olderThan)
+	return err
+}

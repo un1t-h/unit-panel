@@ -144,3 +144,31 @@ func TestClientExitAndHealth(t *testing.T) {
 		t.Fatalf("health all: %+v, %v", all, err)
 	}
 }
+
+func TestExitSamples(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(t)
+	node := seedNode(t, st)
+	exit, _ := st.CreateNode(ctx, NodeInput{
+		Name: "s", Address: "203.0.113.60", SSHPort: 22, SSHUser: "root",
+		SSHAuth: "key", SSHHostFingerprint: "SHA256:s", Roles: []string{RoleExit},
+	})
+	link, _ := st.CreateLink(ctx, Link{Name: "l", EntryNodeID: node.ID, ExitNodeID: exit.ID, Port: 443, Username: "u"})
+	if err := st.AddExitSample(ctx, ExitSample{LinkID: link.ID, At: 100, RTTMs: 10, DownloadKbps: 1000}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddExitSample(ctx, ExitSample{LinkID: link.ID, At: 200, RTTMs: 20, DownloadKbps: 2000}); err != nil {
+		t.Fatal(err)
+	}
+	all, err := st.ExitSamples(ctx, 0, 300)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("история: %+v, %v", all, err)
+	}
+	if err := st.PurgeExitSamples(ctx, 150); err != nil {
+		t.Fatal(err)
+	}
+	all, _ = st.ExitSamples(ctx, 0, 300)
+	if len(all) != 1 || all[0].At != 200 {
+		t.Fatalf("после очистки: %+v", all)
+	}
+}

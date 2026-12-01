@@ -1,11 +1,28 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, errorText, type ClientItem, type NodeItem, type ProfileItem, type ShareInfo } from '../api';
+import {
+  api,
+  errorText,
+  type ChainItem,
+  type ClientExit,
+  type ClientItem,
+  type LinkItem,
+  type NodeItem,
+  type ProfileItem,
+  type ShareInfo,
+} from '../api';
 import { t } from '../i18n';
 import { copyText } from '../clipboard';
+
+type TopologyMini = {
+  chains: ChainItem[];
+  links: LinkItem[];
+  client_exits: ClientExit[];
+};
 
 export default function Clients() {
   const [clients, setClients] = useState<ClientItem[]>([]);
   const [nodes, setNodes] = useState<NodeItem[]>([]);
+  const [topology, setTopology] = useState<TopologyMini>({ chains: [], links: [], client_exits: [] });
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
@@ -14,12 +31,18 @@ export default function Clients() {
 
   const load = useCallback(async () => {
     try {
-      const [c, n] = await Promise.all([
+      const [c, n, tp] = await Promise.all([
         api.get<{ clients: ClientItem[] }>('/api/clients'),
         api.get<{ nodes: NodeItem[] }>('/api/nodes'),
+        api.get<TopologyMini>('/api/topology'),
       ]);
       setClients(c.clients ?? []);
       setNodes(n.nodes ?? []);
+      setTopology({
+        chains: tp.chains ?? [],
+        links: tp.links ?? [],
+        client_exits: tp.client_exits ?? [],
+      });
       setError('');
     } catch (e) {
       setError(errorText(e));
@@ -60,6 +83,32 @@ export default function Clients() {
     if (label === null) return;
     try {
       await api.patch(`/api/profiles/${profile.id}`, { label });
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const exitsForNode = (nodeID: number): LinkItem[] => {
+    const chain =
+      topology.chains.find((c) => c.entry_node_id === nodeID && c.active) ??
+      topology.chains.find((c) => c.entry_node_id === nodeID);
+    if (!chain) return [];
+    return chain.links
+      .map((id) => topology.links.find((l) => l.id === id))
+      .filter((l): l is LinkItem => !!l);
+  };
+
+  const assignmentFor = (profileID: number): ClientExit | undefined =>
+    topology.client_exits.find((a) => a.profile_id === profileID);
+
+  const setProfileExit = async (profile: ProfileItem, linkID: number) => {
+    try {
+      if (linkID === 0) {
+        await api.del(`/api/profiles/${profile.id}/exit`);
+      } else {
+        await api.put(`/api/profiles/${profile.id}/exit`, { link_id: linkID });
+      }
       await load();
     } catch (e) {
       setError(errorText(e));
@@ -136,7 +185,10 @@ export default function Clients() {
 
             {open === c.id && (
               <div className="stack">
-                {c.profiles.map((prof) => (
+                {c.profiles.map((prof) => {
+                  const exits = exitsForNode(prof.node_id);
+                  const assignment = assignmentFor(prof.id);
+                  return (
                   <div className="profile" key={prof.id}>
                     <div className="row between">
                       <div>
@@ -182,8 +234,26 @@ export default function Clients() {
                       ↓ {fmtBytes(prof.rx_bytes)} · ↑ {fmtBytes(prof.tx_bytes)}
                       {prof.last_handshake ? ` · ${new Date(prof.last_handshake).toLocaleString()}` : ''}
                     </p>
+                    {exits.length > 0 && !prof.revoked && (
+                      <div className="exit-assign">
+                        <span className="muted small">{t('clients.exit')}</span>
+                        <select
+                          value={assignment?.link_id ?? 0}
+                          onChange={(e) => void setProfileExit(prof, Number(e.target.value))}
+                        >
+                          <option value={0}>{t('clients.exit.auto')}</option>
+                          {exits.map((l) => (
+                            <option key={l.id} value={l.id}>
+                              {l.name} → {l.exit_name}
+                            </option>
+                          ))}
+                        </select>
+                        {assignment?.manual && <span className="badge info">{t('clients.exit.manual')}</span>}
+                      </div>
+                    )}
                   </div>
-                ))}
+                  );
+                })}
                 <AddProfile clientID={c.id} nodes={nodes} onDone={load} onError={setError} />
                 <div className="row gap">
                   <button className="ghost small" onClick={() => void remove(c)}>

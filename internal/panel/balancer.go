@@ -72,6 +72,9 @@ func (p *Panel) probeExitsOnce(ctx context.Context, full bool) {
 			p.probeExit(ctx, chain.EntryNodeID, link, full)
 		}
 	}
+	if full {
+		_ = p.st.PurgeExitSamples(ctx, time.Now().Add(-7*24*time.Hour).Unix())
+	}
 }
 
 func (p *Panel) probeExit(ctx context.Context, entryID int64, link *store.Link, full bool) {
@@ -125,6 +128,12 @@ func (p *Panel) probeExit(ctx context.Context, entryID int64, link *store.Link, 
 	health.CheckedAt = time.Now().Unix()
 	if err := p.st.UpsertExitHealth(ctx, health); err != nil {
 		p.log.Debug("не удалось сохранить health выхода", "link", link.ID, "error", err)
+	}
+	if err := p.st.AddExitSample(ctx, store.ExitSample{
+		LinkID: link.ID, At: health.CheckedAt, RTTMs: health.RTTMs,
+		DownloadKbps: health.DownloadKbps, CPUPercent: health.CPUPercent, Load1: health.Load1,
+	}); err != nil {
+		p.log.Debug("не удалось сохранить sample выхода", "link", link.ID, "error", err)
 	}
 }
 

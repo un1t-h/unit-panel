@@ -327,6 +327,15 @@ export type ClientExit = {
   assigned_at: string;
 };
 
+export type ExitSample = {
+  link_id: number;
+  at: number;
+  rtt_ms: number;
+  download_kbps: number;
+  cpu_percent: number;
+  load1: number;
+};
+
 export type RoutingList = {
   key: string;
   name: string;
