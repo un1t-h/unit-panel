@@ -442,11 +442,6 @@ export default function TopologyGraph({
     e.stopPropagation();
     const p = toGraph(e.clientX, e.clientY);
     drag.current = { id: node.id, dx: p.x - node.x, dy: p.y - node.y };
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      /* некоторые браузеры не дают capture на SVG-группе */
-    }
   };
 
   const nodeSpeed = (n: GraphNode): number => {
