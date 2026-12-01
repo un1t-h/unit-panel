@@ -111,6 +111,11 @@ func (p *Panel) probeExit(ctx context.Context, entryID int64, link *store.Link, 
 	} else if data.Error != "" {
 		health.Error = data.Error
 	}
+	// Быстрая проверка не снимает ошибку полной проверки: выход возвращается
+	// в балансировку только после успешного измерения скорости.
+	if !full && previous != nil && previous.Error != "" && health.Error == "" {
+		health.Error = previous.Error
+	}
 	if exitNode, err := p.st.Node(ctx, link.ExitNodeID); err == nil {
 		if m, err := p.st.LatestNodeMetric(ctx, exitNode.ID); err == nil {
 			health.CPUPercent = m.CPUPercent
