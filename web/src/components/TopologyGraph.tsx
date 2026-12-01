@@ -501,7 +501,10 @@ export default function TopologyGraph({
       {detailNode && (
         <GraphPopover title={detailNode.label} side={popoverSide} onClose={resetView}>
           {detailNode.kind === 'client' ? (
-            <ClientDetails profile={profiles.find((p) => p.profile_id === detailNode.profileID)} />
+            <ClientDetails
+              profile={profiles.find((p) => p.profile_id === detailNode.profileID)}
+              link={links.find((l) => l.id === detailNode.linkID)}
+            />
           ) : (
             <NodeDetails
               node={detailNode}
@@ -748,13 +751,14 @@ function NodeDetails({
   );
 }
 
-function ClientDetails({ profile }: { profile?: ClientProfileLive }) {
+function ClientDetails({ profile, link }: { profile?: ClientProfileLive; link?: LinkItem }) {
   if (!profile) return <p className="muted">{t('topology.graph_client_gone')}</p>;
   return (
     <div className="graph-detail-list">
       <div><span>{t('clients.name')}</span><strong>{profile.client_name}</strong></div>
       {profile.label && <div><span>{t('clients.profile_label')}</span><strong>{profile.label}</strong></div>}
       <div><span>{t('topology.graph_address')}</span><strong className="mono">{profile.address}</strong></div>
+      {link && <div><span>{t('clients.exit')}</span><strong>{link.name} → {link.exit_name}</strong></div>}
       <div><span>{t('topology.graph_state')}</span><strong>{profile.online ? t('stats.online_now') : t('stats.offline_now')}</strong></div>
       <div><span>{t('topology.graph_speed')}</span><strong>{speedLabel(profileRate(profile))}</strong></div>
       <div><span>RX / TX</span><strong>{speedLabel(profile.rx_bps)} / {speedLabel(profile.tx_bps)}</strong></div>
