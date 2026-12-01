@@ -313,7 +313,7 @@ func (p *Panel) balanceChain(ctx context.Context, chain *store.Chain) bool {
 				underScore, under = score, c
 			}
 		}
-		if over == nil || under == nil || overScore < 2 {
+		if over == nil || under == nil || overScore < 1 {
 			break
 		}
 		var move *store.Profile

@@ -272,6 +272,7 @@ const ru = {
   'topology.exit.weight': 'Вес',
   'topology.exit.nodata': 'нет данных',
   'topology.exit.down': 'недоступен',
+  'topology.exit.clients': 'клиентов: {n}',
 
   'routing.title': 'Маршрутизация',
   'routing.probe': 'Куда пойдёт этот домен или адрес',

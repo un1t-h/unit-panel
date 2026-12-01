@@ -3,6 +3,7 @@ import {
   api,
   errorText,
   type ChainItem,
+  type ClientExit,
   type ExitHealth,
   type LinkItem,
   type NodeItem,
@@ -14,10 +15,17 @@ type Topology = {
   links: LinkItem[];
   chains: ChainItem[];
   exit_health: ExitHealth[];
+  client_exits: ClientExit[];
 };
 
 export default function TopologyPage() {
-  const [data, setData] = useState<Topology>({ nodes: [], links: [], chains: [], exit_health: [] });
+  const [data, setData] = useState<Topology>({
+    nodes: [],
+    links: [],
+    chains: [],
+    exit_health: [],
+    client_exits: [],
+  });
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
 
@@ -29,6 +37,7 @@ export default function TopologyPage() {
         links: res.links ?? [],
         chains: res.chains ?? [],
         exit_health: res.exit_health ?? [],
+        client_exits: res.client_exits ?? [],
       });
       setError('');
     } catch (e) {
@@ -142,6 +151,7 @@ export default function TopologyPage() {
                 chains={data.chains}
                 links={data.links}
                 health={data.exit_health}
+                assignments={data.client_exits}
                 onChanged={load}
                 onError={setError}
               />
@@ -163,6 +173,7 @@ function ChainRow({
   chains,
   links,
   health,
+  assignments,
   onChanged,
   onError,
 }: {
@@ -170,6 +181,7 @@ function ChainRow({
   chains: ChainItem[];
   links: LinkItem[];
   health: ExitHealth[];
+  assignments: ClientExit[];
   onChanged: () => Promise<void>;
   onError: (s: string) => void;
 }) {
@@ -310,6 +322,11 @@ function ChainRow({
                   : h
                     ? `${Math.round(h.download_kbps / 1000)} Mbps · ${h.rtt_ms} ms`
                     : t('topology.exit.nodata')}
+              </span>
+              <span className="muted small">
+                {t('topology.exit.clients', {
+                  n: assignments.filter((a) => a.link_id === m.link_id).length,
+                })}
               </span>
               {h && !down && (
                 <span className="muted small">

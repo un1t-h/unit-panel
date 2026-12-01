@@ -214,3 +214,34 @@ for p in 30688 30689 30690 30691; do for i in 1 2 3; do sudo ip rule del pref $p
 - Rollback-теги: `vpnpanel:0.1.0-backup-20261201-074024` (исходная), `vpnpanel:0.1.0-p0-saved`, `vpnpanel:0.1.0-stats-saved`; агент `vpnpanel-agent:routing2`/`routing3`; старые контейнеры сохранены.
 - Пре-редакционные копии БД удалены. `applied.json`/state агента содержат ключи по назначению и остаются root-only.
 - Известные хвосты: `blocked-domains` при старте может получить TLS timeout (старый список сохраняется, retry); вкладку панели нужно перезагрузить после обновления (старый JS без обработчика 401); fail-open на живом клиенте ещё не проверялся.
+
+## 9. Phase 3 live multi-exit (2026-12-01)
+
+- Миграция 9: `chain.balance`, `chain_link.weight/enabled`, `client_exit`,
+  `exit_health`; старый одиночный сервис `tt-client` удалён из БД.
+- Агент `vpnpanel-agent:routing6` (commit `62098c0`), панель
+  `vpnpanel:0.1.0-phase3c`. Старые контейнеры сохранены:
+  `vpnpanel-old-phase3c-*`, `vpnpanel-agent-old-*` (routing3/4/5).
+- Каждый выход — отдельный TT-клиент в bridge-сети:
+  `vpnpanel-exit-<linkID>` (`172.30.<linkID>.0/24`, контейнер `.2`),
+  хост-таблица `880+linkID`, метка `0x10+linkID`, правило `31000+linkID`.
+  На стенде: SW = link 2 / mark `0x12` / table 882 (default), NL = link 1 /
+  mark `0x11` / table 881.
+- Host-NAT: клиентский трафик, уходящий в exit-мост, исключён из MASQUERADE
+  правилом `ip saddr <VPN> oifname "br-*" return` (комментарий
+  `vpnpanel-exit-nat`). NAT делает выходной узел; иначе обратный пакет
+  приходит на bridge-IP и ломается по портам.
+- Классификация nft ограничена `ip saddr <VPNSubnet>`: return-трафик из
+  интернета больше не попадает под default-proxy. Это был реальный баг:
+  ответы direct-сайтов уходили в туннель и получали случайные source-порты.
+- Проверено на живом временном AWG-клиенте: proxy `ifconfig.me` -> IP выхода,
+  direct `ya.ru`/`mail.ru` -> 302 через домашний IP.
+- Health probe (`exit.probe`, SO_MARK) измеряет RTT и загрузку 1 МБ:
+  на стенде 12–17 Мбит/с на выход. `exit_health` заполняется раз в минуту.
+- Балансировка: 7 профилей распределены 4/3 по NL/SW; при остановке NL
+  TT-сервера все клиенты переехали на SW (fail-closed блокирует mark `0x11`),
+  после восстановления NL часть клиентов вернулась. Ручное закрепление
+  профиля за выходом работает через API.
+- Ограничения: планировщик считает профили, а не активный трафик; за проход
+  делает не более двух миграций; manual-закрепления не двигаются; NL
+  проверен, но остаётся менее стабильным, чем SW.
