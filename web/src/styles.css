@@ -1377,6 +1377,10 @@ input.search {
   display: flex;
   flex-direction: column;
 }
+.profile-menu.up .profile-menu-panel {
+  top: auto;
+  bottom: 32px;
+}
 .profile-menu-panel button {
   border: 0;
   text-align: left;

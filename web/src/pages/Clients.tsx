@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   api,
   errorText,
@@ -491,6 +491,8 @@ function ProfileRow({
     assignment && !assignment.manual
       ? exitLinks.find((l) => l.id === assignment.link_id)
       : undefined;
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  const [menuUp, setMenuUp] = useState(false);
   return (
     <div className={`profile-row ${profile.revoked ? 'revoked' : ''}`}>
       <input
@@ -538,7 +540,17 @@ function ProfileRow({
       ) : (
         <span />
       )}
-      <details className="profile-menu">
+      <details
+        className={`profile-menu ${menuUp ? 'up' : ''}`}
+        ref={menuRef}
+        onToggle={() => {
+          const el = menuRef.current;
+          if (!el?.open) return;
+          // У нижнего края окна раскрываем меню вверх, чтобы оно не уходило
+          // за пределы viewport.
+          setMenuUp(window.innerHeight - el.getBoundingClientRect().bottom < 220);
+        }}
+      >
         <summary aria-label={t('clients.actions')}>⋯</summary>
         <div className="profile-menu-panel">
           <button className="ghost small" onClick={onRename}>
