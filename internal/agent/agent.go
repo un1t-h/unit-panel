@@ -22,6 +22,10 @@ import (
 	"vpnpanel/internal/version"
 )
 
+// wsReadLimit — максимальный размер сообщения панели. Дефолтные 32 КБ
+// недостаточны для apply-документа с AWG/TT-конфигами.
+const wsReadLimit = 8 << 20
+
 // Config — настройки агента (файл agent.json).
 type Config struct {
 	// PanelURL — адрес панели для агентов, например https://10.0.0.1:8444.
@@ -130,6 +134,7 @@ func (a *Agent) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	ws.SetReadLimit(wsReadLimit)
 	defer ws.Close(websocket.StatusNormalClosure, "bye")
 
 	a.mu.Lock()

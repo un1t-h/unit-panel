@@ -1,7 +1,6 @@
 package panel
 
 import (
-	"context"
 	"net"
 	"net/http"
 	"strings"
@@ -153,6 +152,7 @@ func (p *Panel) handleAccessPut(w http.ResponseWriter, r *http.Request) {
 			"для публичного адреса нужен HTTPS (TLS = auto)")
 		return
 	}
+	oldListen, oldTLS := p.effectiveAccess(r.Context())
 	if err := p.st.SetSetting(r.Context(), "access.listen", req.Listen); err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "не удалось сохранить настройку")
 		return
@@ -162,13 +162,15 @@ func (p *Panel) handleAccessPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Переключаемся после отправки ответа, чтобы клиент получил его на старом соединении.
-	go func(addr string, mode config.TLSMode) {
-		time.Sleep(300 * time.Millisecond)
-		if err := p.Rebind(context.Background(), addr, mode); err != nil {
-			p.log.Error("не удалось сменить адрес панели", "error", err)
-		}
-	}(req.Listen, tlsMode)
+	// Сначала занимаем новый адрес. Если это не удалось, настройку откатываем:
+	// иначе после рестарта панель попытается слушать недоступный адрес.
+	if err := p.Rebind(r.Context(), req.Listen, tlsMode); err != nil {
+		_ = p.st.SetSetting(r.Context(), "access.listen", oldListen)
+		_ = p.st.SetSetting(r.Context(), "access.tls", string(oldTLS))
+		p.log.Error("не удалось сменить адрес панели", "error", err)
+		writeErr(w, http.StatusConflict, "rebind_failed", "не удалось занять адрес: "+err.Error())
+		return
+	}
 
 	p.audit(r, "access.change", req.Listen, "ok", "tls="+string(tlsMode))
 	_ = p.st.AddEvent(r.Context(), "access.change", "warning",

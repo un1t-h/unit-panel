@@ -3,6 +3,7 @@ package panel
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -171,6 +172,10 @@ func (p *Panel) handleClientEnable(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_id", "некорректный идентификатор")
 		return
 	}
+	if _, err := p.st.Client(r.Context(), id); err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "клиент не найден")
+		return
+	}
 	var req struct {
 		Enabled bool `json:"enabled"`
 	}
@@ -292,12 +297,16 @@ func (p *Panel) handleProfileConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "config_failed", err.Error())
 		return
 	}
+	key := prof.PublicKey
+	if len(key) > 6 {
+		key = key[:6]
+	}
 	p.audit(r, "profile.config", strconv.FormatInt(id, 10), "ok", "")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"conf":       conf,
 		"address":    prof.Address,
 		"profile_id": prof.ID,
-		"filename":   "vpn-" + sanitizeName(prof.PublicKey[:6]) + ".conf",
+		"filename":   "vpn-" + sanitizeName(key) + ".conf",
 	})
 }
 
@@ -432,7 +441,12 @@ func (p *Panel) handleShareQR(w http.ResponseWriter, r *http.Request) {
 var (
 	errShareGone    = fmt.Errorf("ссылка недействительна")
 	errShareExpired = fmt.Errorf("срок действия ссылки истёк")
+	errShareUsed    = fmt.Errorf("ссылка уже использована")
 )
+
+func shareExhausted(link *store.ShareLink) bool {
+	return link != nil && link.MaxUses > 0 && link.Uses >= link.MaxUses
+}
 
 func (p *Panel) lookupShare(r *http.Request, token string) (*store.ShareLink, error) {
 	if token == "" {
@@ -449,6 +463,11 @@ func (p *Panel) lookupShare(r *http.Request, token string) (*store.ShareLink, er
 	if link.ExpiresAt < time.Now().Unix() {
 		return nil, errShareExpired
 	}
+	// После исчерпания лимита страница и QR должны быть недоступны, иначе
+	// «одноразовая» ссылка продолжает отдавать конфигурацию до TTL.
+	if shareExhausted(&link) {
+		return nil, errShareUsed
+	}
 	return &link, nil
 }
 
@@ -456,8 +475,11 @@ func (p *Panel) renderShareError(w http.ResponseWriter, err error) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusNotFound)
 	msg := "Ссылка недействительна или устарела."
-	if err == errShareExpired {
+	switch {
+	case errors.Is(err, errShareExpired):
 		msg = "Срок действия ссылки истёк. Попросите администратора выдать новую."
+	case errors.Is(err, errShareUsed):
+		msg = "Ссылка уже использована. Попросите администратора выдать новую."
 	}
 	_, _ = w.Write([]byte(shareErrorHTML(msg)))
 }
@@ -504,6 +526,7 @@ func (p *Panel) handleNodeServices(w http.ResponseWriter, r *http.Request) {
 			"port":        s.Port,
 			"proto":       s.Proto,
 			"subnet":      s.Subnet,
+			"mtu":         s.MTU,
 			"state":       s.State,
 			"container":   s.Container,
 			"endpoint":    publicEndpoint(addr, s.Port),

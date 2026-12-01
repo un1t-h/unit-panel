@@ -57,6 +57,15 @@ func (p *Panel) CreateLink(ctx context.Context, name string, entryID, exitID int
 	if err != nil {
 		return nil, errors.New("выходной узел не найден")
 	}
+	if entry.ID == exit.ID {
+		return nil, errors.New("входной и выходной узел должны различаться")
+	}
+	if !hasRole(entry.Roles, store.RoleEntry) && !hasRole(entry.Roles, store.RoleRelay) {
+		return nil, errors.New("у входного узла нет роли entry или relay")
+	}
+	if !hasRole(exit.Roles, store.RoleExit) && !hasRole(exit.Roles, store.RoleRelay) {
+		return nil, errors.New("у выходного узла нет роли exit или relay")
+	}
 	if !p.hub.online(entry.ID) || !p.hub.online(exit.ID) {
 		return nil, errors.New("оба узла должны быть на связи")
 	}
@@ -342,8 +351,19 @@ func (p *Panel) DeleteLink(ctx context.Context, id int64) error {
 			_ = p.st.DeleteService(ctx, svc.ID)
 		}
 	}
-	if svc, err := p.st.NodeService(ctx, link.EntryNodeID, "tt-client"); err == nil {
-		_ = p.st.DeleteService(ctx, svc.ID)
+	// tt-client общий на входной узел: удалять его можно только если с этого
+	// узла больше нет ни одного звена, иначе сломаются остальные цепочки.
+	restEntry, _ := p.st.LinksByNode(ctx, link.EntryNodeID)
+	entryStillUsed := false
+	for _, l := range restEntry {
+		if l.EntryNodeID == link.EntryNodeID {
+			entryStillUsed = true
+		}
+	}
+	if !entryStillUsed {
+		if svc, err := p.st.NodeService(ctx, link.EntryNodeID, "tt-client"); err == nil {
+			_ = p.st.DeleteService(ctx, svc.ID)
+		}
 	}
 	for _, nodeID := range []int64{link.ExitNodeID, link.EntryNodeID} {
 		if _, err := p.ApplyNode(ctx, nodeID); err != nil {
@@ -382,4 +402,13 @@ func ttContainerSpec(spec *serviceDoc, svc *store.Service, server bool) {
 		spec.CapAdd = []string{"NET_ADMIN", "NET_RAW"}
 		spec.Devices = []string{"/dev/net/tun"}
 	}
+}
+
+func hasRole(roles []string, role string) bool {
+	for _, r := range roles {
+		if r == role {
+			return true
+		}
+	}
+	return false
 }

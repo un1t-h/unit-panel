@@ -44,3 +44,23 @@ func TestClientHost(t *testing.T) {
 		t.Errorf("без публичного адреса: %q", got)
 	}
 }
+
+func TestShareExhausted(t *testing.T) {
+	cases := []struct {
+		max, uses int
+		want      bool
+	}{
+		{0, 999, false}, // без лимита
+		{1, 0, false},
+		{1, 1, true},
+		{2, 3, true},
+	}
+	for _, c := range cases {
+		if got := shareExhausted(&store.ShareLink{MaxUses: c.max, Uses: c.uses}); got != c.want {
+			t.Errorf("max=%d uses=%d: got %v, want %v", c.max, c.uses, got, c.want)
+		}
+	}
+	if shareExhausted(nil) {
+		t.Error("nil-ссылка не должна считаться исчерпанной")
+	}
+}

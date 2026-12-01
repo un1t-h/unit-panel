@@ -26,7 +26,6 @@ const (
 	maxDelay      = 60 * time.Second
 	window        = 15 * time.Minute
 	globalWindow  = 10 * time.Minute
-	globalLimit   = 40
 )
 
 func newLimiter() *limiter {
@@ -40,11 +39,10 @@ func (l *limiter) Allow(ip string) (bool, time.Duration) {
 	defer l.mu.Unlock()
 	now := time.Now()
 
+	// Неудачи по всем IP храним только для диагностики. Глобальная блокировка
+	// позволяла любому атакующему запереть вход администратору (DoS).
 	if len(l.global) > 0 {
 		l.trimGlobal(now)
-		if len(l.global) >= globalLimit {
-			return false, 60 * time.Second
-		}
 	}
 
 	st := l.states[ip]

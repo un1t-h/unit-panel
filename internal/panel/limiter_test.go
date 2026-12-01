@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -54,5 +55,16 @@ func TestBackoffBounds(t *testing.T) {
 	}
 	if d := backoff(100); d != maxDelay {
 		t.Errorf("backoff(100) = %v, ожидался потолок %v", d, maxDelay)
+	}
+}
+
+func TestGlobalFailuresDoNotBlockLogin(t *testing.T) {
+	l := newLimiter()
+	// Распределённый перебор: много IP, много неудач.
+	for i := 0; i < 200; i++ {
+		l.Fail(fmt.Sprintf("203.0.113.%d", i%250))
+	}
+	if ok, wait := l.Allow("198.51.100.10"); !ok {
+		t.Fatalf("глобальные неудачи не должны блокировать вход: wait=%v", wait)
 	}
 }

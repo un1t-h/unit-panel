@@ -32,6 +32,9 @@ func (p *Panel) CreateClient(ctx context.Context, name, notes string, nodeID int
 	if err != nil {
 		return nil, nil, fmt.Errorf("узел не найден")
 	}
+	if !hasRole(node.Roles, store.RoleEntry) && !hasRole(node.Roles, store.RoleRelay) {
+		return nil, nil, errors.New("узел не является входным: нужна роль entry или relay")
+	}
 	if !p.hub.online(nodeID) {
 		return nil, nil, errors.New("узел не на связи: подключите агент и повторите")
 	}
@@ -56,6 +59,9 @@ func (p *Panel) CreateClient(ctx context.Context, name, notes string, nodeID int
 
 // addProfile генерирует ключи и добавляет профиль клиента на узел.
 func (p *Panel) addProfile(ctx context.Context, clientID, nodeID int64, obfuscation string) (*store.Profile, error) {
+	if obfuscation != awg.ProfileCompat && obfuscation != awg.ProfileAWG3 {
+		return nil, errors.New("неизвестный профиль обфускации")
+	}
 	svc, err := p.EnsureAWGService(ctx, nodeID)
 	if err != nil {
 		return nil, err

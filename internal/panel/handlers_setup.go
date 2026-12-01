@@ -88,7 +88,7 @@ func (p *Panel) handleSetupBegin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "weak_password", err.Error())
 		return
 	}
-	hash, err := auth.HashPassword(req.Password)
+	hash, err := p.hashPassword(r.Context(), req.Password)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "не удалось хэшировать пароль")
 		return

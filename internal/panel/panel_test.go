@@ -318,3 +318,27 @@ func TestRecoveryCodeLogin(t *testing.T) {
 		t.Fatalf("повторный вход по тому же коду: %d", again.status)
 	}
 }
+
+func TestAuthSlotLimit(t *testing.T) {
+	e := newTestEnv(t)
+	release1, err := e.panel.withAuthSlot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release2, err := e.panel.withAuthSlot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := e.panel.withAuthSlot(ctx); err == nil {
+		t.Fatal("третий слот не должен выдаваться, а отменённый контекст должен вернуть ошибку")
+	}
+	release1()
+	release2()
+	release3, err := e.panel.withAuthSlot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release3()
+}

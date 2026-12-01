@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -9,6 +10,35 @@ import (
 	"vpnpanel/internal/auth"
 	"vpnpanel/internal/secret"
 )
+
+// withAuthSlot ограничивает число одновременных Argon2-операций. Один login
+// занимает ~64 МиБ; без лимита пачка параллельных запросов кладёт панель.
+func (p *Panel) withAuthSlot(ctx context.Context) (func(), error) {
+	select {
+	case p.authSem <- struct{}{}:
+		return func() { <-p.authSem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (p *Panel) verifyPassword(ctx context.Context, password, hash string) (bool, error) {
+	release, err := p.withAuthSlot(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	return auth.VerifyPassword(password, hash)
+}
+
+func (p *Panel) hashPassword(ctx context.Context, password string) (string, error) {
+	release, err := p.withAuthSlot(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	return auth.HashPassword(password)
+}
 
 type loginRequest struct {
 	Username     string `json:"username"`
@@ -43,7 +73,7 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	okUser := constantTimeEqual(req.Username, admin.Username)
-	okPass, verr := auth.VerifyPassword(req.Password, admin.PasswordHash)
+	okPass, verr := p.verifyPassword(r.Context(), req.Password, admin.PasswordHash)
 	if verr != nil {
 		p.log.Error("хэш пароля повреждён", "error", verr)
 	}
@@ -160,7 +190,7 @@ func (p *Panel) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "ошибка чтения администратора")
 		return
 	}
-	ok, err := auth.VerifyPassword(req.Current, admin.PasswordHash)
+	ok, err := p.verifyPassword(r.Context(), req.Current, admin.PasswordHash)
 	if err != nil || !ok {
 		p.audit(r, "auth.password_change", admin.Username, "fail", "неверный текущий пароль")
 		writeErr(w, http.StatusForbidden, "invalid_password", "текущий пароль неверен")
@@ -170,7 +200,7 @@ func (p *Panel) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "weak_password", err.Error())
 		return
 	}
-	hash, err := auth.HashPassword(req.New)
+	hash, err := p.hashPassword(r.Context(), req.New)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "не удалось хэшировать пароль")
 		return
@@ -260,7 +290,7 @@ func (p *Panel) handleTOTPRotate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "ошибка чтения администратора")
 		return
 	}
-	ok, err := auth.VerifyPassword(req.Password, admin.PasswordHash)
+	ok, err := p.verifyPassword(r.Context(), req.Password, admin.PasswordHash)
 	if err != nil || !ok {
 		p.audit(r, "auth.totp_rotate", admin.Username, "fail", "неверный пароль")
 		writeErr(w, http.StatusForbidden, "invalid_password", "пароль неверен")

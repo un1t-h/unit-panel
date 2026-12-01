@@ -20,6 +20,10 @@ import (
 	"vpnpanel/internal/secret"
 )
 
+// wsReadLimit — максимальный размер одного сообщения агента. Apply-документ
+// с конфигами AWG/TT заметно больше дефолтных 32 КБ.
+const wsReadLimit = 8 << 20
+
 // agentConn — активное соединение агента.
 type agentConn struct {
 	nodeID      int64
@@ -382,6 +386,9 @@ func (p *Panel) handleAgentConnect(w http.ResponseWriter, r *http.Request) {
 		p.log.Warn("websocket агента не принят", "error", err, "node_id", nodeID)
 		return
 	}
+	// Apply-документ содержит AWG/TT-конфиги; дефолтные 32 КБ рвут соединение
+	// уже при ~150–200 профилях на узле.
+	ws.SetReadLimit(wsReadLimit)
 
 	conn := &agentConn{nodeID: nodeID, ws: ws, connectedAt: time.Now(), pending: map[string]chan protocol.Result{}}
 	p.hub.add(conn)
