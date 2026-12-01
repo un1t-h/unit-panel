@@ -219,9 +219,12 @@ for p in 30688 30689 30690 30691; do for i in 1 2 3; do sudo ip rule del pref $p
 
 - Миграция 9: `chain.balance`, `chain_link.weight/enabled`, `client_exit`,
   `exit_health`; старый одиночный сервис `tt-client` удалён из БД.
-- Агент `vpnpanel-agent:routing7`, панель `vpnpanel:0.1.0-phase3f`
-  (commit `280715c`). Старые контейнеры сохранены:
-  `vpnpanel-old-phase3*`, `vpnpanel-agent-old-*` (routing3–6).
+- Агент `vpnpanel-agent:routing8`, панель `vpnpanel:0.1.0-phase3g`
+  (commit `297b2ad`). Теги `vpnpanel:0.1.0` и `vpnpanel-agent:0.1.0`
+  указывают на новые образы; старые сохранены как `*-pre-phase3` и
+  `vpnpanel-old-phase3*`/`vpnpanel-agent-old-*` (routing3–7).
+- Агент при старте читает `applied.json` и восстанавливает ip rule/маршруты/nft
+  после перезагрузки узла.
 - Каждый выход — отдельный TT-клиент в bridge-сети:
   `vpnpanel-exit-<linkID>` (`172.30.<linkID>.0/24`, контейнер `.2`),
   хост-таблица `880+linkID`, метка `0x10+linkID`, правило `31000+linkID`.
