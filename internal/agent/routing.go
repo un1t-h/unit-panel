@@ -172,6 +172,7 @@ func (a *Agent) applyRouting(ctx context.Context, cfg *routingConf) error {
 		_ = a.nftRun(ctx, "delete table inet "+nftTable+"\n")
 		a.clearManagedRules(ctx)
 		a.cleanupLegacyHostTunnel(ctx)
+		a.clearExitNATExemption(ctx)
 		// Даже без активной цепочки не даём TT-клиенту (если он ещё запущен)
 		// утащить весь немаркированный трафик в `from all lookup 880`.
 		_ = a.addRule(ctx, rulePrefUnmarked, "0x0/0xffffffff", "main")
@@ -240,6 +241,11 @@ func (a *Agent) applyRouting(ctx context.Context, cfg *routingConf) error {
 	// Правила политики: unmarked — в main, direct — в main,
 	// каждая метка выхода — в свою таблицу с default via контейнер.
 	a.applyPolicyRules(ctx, cfg)
+
+	// Клиентский трафик, уходящий в exit-мост, нельзя маскировать на входе:
+	// иначе exit вернёт пакет на bridge-IP, а не на адрес клиента, и обратный
+	// путь через NAT сломает порты. NAT делает сам выход.
+	a.syncExitNATExemption(ctx, cfg)
 
 	// Ответы панели и AWG не должны уходить в туннель.
 	a.setLocalPortExemptions(ctx, cfg, true)
@@ -585,6 +591,72 @@ func (a *Agent) setExitPolicy(ctx context.Context, cfg *routingConf, down map[in
 		}
 	}
 	return nil
+}
+
+// exitNATComment — метка нашего правила исключения NAT.
+const exitNATComment = "vpnpanel-exit-nat"
+
+// syncExitNATExemption не даёт host-NAT маскировать клиентский трафик,
+// который уходит в exit-мост. NAT обязан делать выходной узел, иначе
+// обратный пакет приходит на bridge-IP и ломается по портам.
+func (a *Agent) syncExitNATExemption(ctx context.Context, cfg *routingConf) {
+	bridgeMode := false
+	for _, e := range cfg.Exits {
+		if e.LinkID > 0 {
+			bridgeMode = true
+			break
+		}
+	}
+	if !bridgeMode {
+		a.clearExitNATExemption(ctx)
+		return
+	}
+	subnet := strings.TrimSpace(cfg.VPNSubnet)
+	if _, _, err := net.ParseCIDR(subnet); err != nil {
+		return
+	}
+	if len(a.exitNATHandles(ctx)) > 0 {
+		return
+	}
+	if out, err := a.exec(ctx, "nft", "insert", "rule", "ip", "nat", "POSTROUTING",
+		"ip", "saddr", subnet, "oifname", "br-*", "counter", "return",
+		"comment", exitNATComment); err != nil {
+		a.log.Debug("не удалось добавить исключение NAT для exit-мостов",
+			"error", err, "output", out)
+	}
+}
+
+// clearExitNATExemption удаляет наше правило исключения NAT.
+func (a *Agent) clearExitNATExemption(ctx context.Context) {
+	for _, handle := range a.exitNATHandles(ctx) {
+		if _, err := a.exec(ctx, "nft", "delete", "rule", "ip", "nat", "POSTROUTING",
+			"handle", handle); err != nil {
+			a.log.Debug("не удалось удалить исключение NAT", "handle", handle, "error", err)
+		}
+	}
+}
+
+// exitNATHandles возвращает handles нашего правила в nat POSTROUTING.
+func (a *Agent) exitNATHandles(ctx context.Context) []string {
+	out, err := a.exec(ctx, "nft", "-a", "list", "chain", "ip", "nat", "POSTROUTING")
+	if err != nil {
+		return nil
+	}
+	var handles []string
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.Contains(line, exitNATComment) {
+			continue
+		}
+		idx := strings.LastIndex(line, "# handle ")
+		if idx < 0 {
+			continue
+		}
+		handle := strings.TrimSpace(line[idx+len("# handle "):])
+		if handle != "" {
+			handles = append(handles, handle)
+		}
+	}
+	return handles
 }
 
 // nftRun применяет текстовый набор правил целиком.
