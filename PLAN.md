@@ -162,3 +162,43 @@
 - Балансировка работает на двух выходах, failover и возврат.
 - GUI проходит 360/768/1440, real-time графики и граф, все действия доступны.
 - Нет регрессий SSH/панели/агента; есть rollback и документация.
+
+## 7. Live-статус routing v2 (unit-s)
+
+**2026-12-01 07:15 UTC.**
+
+- Агент: `vpnpanel-agent:routing2`, версия `0.1.0-routing2` (commit `aa12379`).
+- Старый контейнер сохранён: `vpnpanel-agent-old-<TS>` (образ `vpnpanel-agent:0.1.0`).
+- Бэкап: `/opt/vpnpanel/backups-routing/<TS>/` (`vpnpanel.old`, `state`, `applied.json`, `nft.rules`, `ip.rule`, `table880.route`, `agent-container.json`, `vpnpanel.db.bak`).
+- `ip rule`: `30689 fwmark 0 -> main`, `30690 fwmark 0x2 -> main`, `30691 fwmark 0x1 -> 880`.
+- `nft vpn_mark`: direct-сеты -> `0x2`, proxy -> `0x1`, `iifname tt0`/VPN subnet -> `0x2`, `vpn_out` весь -> `0x2`.
+- Host `curl https://ifconfig.me` -> `37.195.137.23` (домашний IP), туннель не задействован.
+- Synthetic client `10.66.1.251`:
+  - proxy `ifconfig.me` -> `176.124.202.79`, conntrack reply через `172.16.219.2` (TT);
+  - direct `2ip.ru` IP -> conntrack reply через `192.168.0.143` (main, домашний выход);
+  - DNS через `10.66.1.1` резолвит оба домена, dyn_direct4/dyn_proxy4 пополняются.
+- Реальный клиент `10.66.1.4` остался на связи, handshake и transfer растут.
+- SSH, панель `/api/health`, агент — в порядке.
+
+### Откат
+
+```sh
+TS=$(sudo cat /opt/vpnpanel/backups-routing/LAST_SWITCH)
+sudo docker rm -f vpnpanel-agent
+sudo docker rename vpnpanel-agent-old-$TS vpnpanel-agent
+sudo docker start vpnpanel-agent
+LATEST=$(sudo cat /opt/vpnpanel/backups-routing/LATEST)
+sudo install -m 755 /opt/vpnpanel/backups-routing/$LATEST/vpnpanel.old /opt/vpnpanel/agent/vpnpanel
+sudo nft delete table inet vpnpanel
+sudo nft -f /opt/vpnpanel/backups-routing/$LATEST/nft.rules
+for p in 30688 30689 30690 30691; do for i in 1 2 3; do sudo ip rule del pref $p 2>/dev/null || break; done; done
+```
+
+После откката старый агент при следующем apply вернёт прежние правила; при необходимости подождать 5 минут или перезапустить агент.
+
+### Осталось по Phase 2
+
+- Собрать/выкатить панель с `VPNSubnet` (сейчас агент использует fallback `10.66.0.0/16`).
+- Проверить fail-closed/fail-open на живом клиенте.
+- DoH/DNS для proxy-доменов через выбранный выход (сейчас fallback direct — утечка DNS).
+- Multi-exit: per-exit TT client/iface/table/mark, client→exit mapping.
