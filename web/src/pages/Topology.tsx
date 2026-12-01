@@ -99,19 +99,6 @@ export default function TopologyPage() {
 
       {error && <p className="error">{error}</p>}
 
-      <div className="card">
-        <h2>{t('topology.nodes')}</h2>
-        <div className="row gap">
-          {data.nodes.map((n) => (
-            <span key={n.id} className={`node-chip ${n.online ? 'online' : 'offline'}`}>
-              <strong>{n.name}</strong>
-              <span className="muted small">{n.roles.join(' · ')}</span>
-            </span>
-          ))}
-          {data.nodes.length === 0 && <p className="muted">{t('topology.no_nodes')}</p>}
-        </div>
-      </div>
-
       <div className="card graph-card">
         <div className="row between">
           <div>

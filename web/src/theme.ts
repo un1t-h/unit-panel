@@ -4,7 +4,7 @@ const key = 'vpnpanel.theme';
 
 export function currentTheme(): Theme {
   const v = localStorage.getItem(key);
-  return v === 'light' || v === 'dark' ? v : 'auto';
+  return v === 'light' || v === 'dark' ? v : 'dark';
 }
 
 export function applyTheme(theme: Theme): void {

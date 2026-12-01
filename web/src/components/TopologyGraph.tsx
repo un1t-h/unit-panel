@@ -81,7 +81,7 @@ function buildGraph(
       sub: kind === 'entry' ? node.roles.join(' · ') : node.address,
       x: (kind === 'entry' ? W * 0.28 : W * 0.72) + jitter * 0.5,
       y: H / 2 + spread + jitter,
-      radius: kind === 'entry' ? 13 + Math.min(10, linkCount * 2.2) : 15 + Math.min(16, clients * 1.4 + linkCount * 1.5),
+      radius: kind === 'entry' ? 20 + Math.min(14, linkCount * 3.2) : 24 + Math.min(20, clients * 1.8 + linkCount * 2.2),
       online: node.online,
       links: linkCount,
       clients,
@@ -124,7 +124,7 @@ function buildGraph(
           dy = 1;
           dist = 1.414;
         }
-        const force = 11000 / (dist * dist);
+        const force = 30000 / (dist * dist);
         const fx = (dx / dist) * force;
         const fy = (dy / dist) * force;
         a.x -= fx;
@@ -139,7 +139,7 @@ function buildGraph(
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const dist = Math.max(1, Math.hypot(dx, dy));
-      const force = (dist - 260) * 0.012;
+      const force = (dist - 420) * 0.012;
       const fx = (dx / dist) * force;
       const fy = (dy / dist) * force;
       a.x += fx;
@@ -148,8 +148,8 @@ function buildGraph(
       b.y -= fy;
     }
     for (const n of graphNodes) {
-      n.x += (W / 2 - n.x) * 0.002;
-      n.y += (H / 2 - n.y) * 0.002;
+      n.x += (W / 2 - n.x) * 0.0009;
+      n.y += (H / 2 - n.y) * 0.0009;
       n.x = Math.max(60, Math.min(W - 60, n.x));
       n.y = Math.max(50, Math.min(H - 40, n.y));
     }
@@ -449,14 +449,14 @@ export default function TopologyGraph({
                   if (e.key === 'Enter' || e.key === ' ') setFocus(focus === n.id ? null : n.id);
                 }}
               >
-                <circle r={n.radius + 10} fill={fill} opacity="0.08" />
+                <circle r={n.radius + 16} fill={fill} opacity="0.09" />
                 <circle r={n.radius} fill={fill} filter="url(#node-glow)" className="node-core" />
                 <circle r={n.radius} fill="none" stroke="#dfe8f5" strokeOpacity="0.35" />
-                <text y={n.radius + 17} textAnchor="middle" className="obsidian-label">
+                <text y={n.radius + 20} textAnchor="middle" className="obsidian-label">
                   {n.label}
                 </text>
                 {(hover === n.id || focus === n.id) && (
-                  <text y={n.radius + 31} textAnchor="middle" className="obsidian-sub">
+                  <text y={n.radius + 35} textAnchor="middle" className="obsidian-sub">
                     {n.kind === 'exit' ? t('topology.graph_exit_load', { n: n.clients }) : n.sub}
                   </text>
                 )}
