@@ -416,20 +416,24 @@ func (a *Agent) nftRun(ctx context.Context, ruleset string) error {
 	return nil
 }
 
-// populateSet наполняет набор порциями по 1000 элементов.
+// populateSet наполняет набор одним `nft -f`: раздельные `nft add element`
+// по 1000 записей ломаются на пересекающихся интервалах (nft 1.1.3,
+// auto-merge), а один файл из тех же чанков применяется корректно.
 func (a *Agent) populateSet(ctx context.Context, set string, values []string) error {
+	if len(values) == 0 {
+		return nil
+	}
 	const chunk = 1000
+	var b strings.Builder
 	for i := 0; i < len(values); i += chunk {
 		end := i + chunk
 		if end > len(values) {
 			end = len(values)
 		}
-		if _, err := a.exec(ctx, "nft", "add", "element", "inet", nftTable, set,
-			"{ "+strings.Join(values[i:end], ", ")+" }"); err != nil {
-			return err
-		}
+		fmt.Fprintf(&b, "add element inet %s %s { %s }\n",
+			nftTable, set, strings.Join(values[i:end], ", "))
 	}
-	return nil
+	return a.nftRun(ctx, b.String())
 }
 
 // nftAddElements добавляет адреса в динамический набор.
