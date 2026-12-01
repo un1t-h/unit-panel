@@ -7,9 +7,19 @@ type Props = {
   chains: ChainItem[];
   health: ExitHealth[];
   assignments: ClientExit[];
+  selectedLink?: number | null;
+  onSelectLink?: (linkID: number) => void;
 };
 
-export default function TopologyGraph({ nodes, links, chains, health, assignments }: Props) {
+export default function TopologyGraph({
+  nodes,
+  links,
+  chains,
+  health,
+  assignments,
+  selectedLink,
+  onSelectLink,
+}: Props) {
   if (links.length === 0) {
     return <p className="muted">{t('topology.graph_empty')}</p>;
   }
@@ -68,12 +78,21 @@ export default function TopologyGraph({ nodes, links, chains, health, assignment
           const mx = (x1 + x2) / 2;
           const path = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
           return (
-            <g key={l.id} className="graph-link">
+            <g
+              key={l.id}
+              className={`graph-link ${selectedLink === l.id ? 'selected' : ''}`}
+              role="button"
+              tabIndex={0}
+              onClick={() => onSelectLink?.(l.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') onSelectLink?.(l.id);
+              }}
+            >
               <path
                 d={path}
                 fill="none"
                 stroke={down ? 'var(--error)' : h ? 'url(#graph-accent)' : 'var(--border)'}
-                strokeWidth={active ? 2.4 : 1.4 + Math.min(weight, 6) * 0.25}
+                strokeWidth={selectedLink === l.id ? 4 : active ? 2.4 : 1.4 + Math.min(weight, 6) * 0.25}
                 strokeDasharray={active ? '7 7' : undefined}
                 className={active && !down ? 'flow' : undefined}
               />

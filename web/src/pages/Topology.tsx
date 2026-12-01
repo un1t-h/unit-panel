@@ -20,6 +20,10 @@ type Topology = {
   client_exits: ClientExit[];
 };
 
+type HistoryPeriod = '6h' | '24h';
+
+const historyHours: Record<HistoryPeriod, number> = { '6h': 6, '24h': 24 };
+
 export default function TopologyPage() {
   const [data, setData] = useState<Topology>({
     nodes: [],
@@ -31,6 +35,8 @@ export default function TopologyPage() {
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
   const [history, setHistory] = useState<ExitSample[]>([]);
+  const [period, setPeriod] = useState<HistoryPeriod>('6h');
+  const [selectedLink, setSelectedLink] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -57,7 +63,7 @@ export default function TopologyPage() {
   useEffect(() => {
     const loadHistory = async () => {
       const to = Math.floor(Date.now() / 1000);
-      const from = to - 6 * 3600;
+      const from = to - historyHours[period] * 3600;
       try {
         const res = await api.get<{ samples: ExitSample[] }>(
           `/api/exits/history?from=${from}&to=${to}`,
@@ -70,7 +76,7 @@ export default function TopologyPage() {
     void loadHistory();
     const id = window.setInterval(() => void loadHistory(), 30000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [period]);
 
   const removeLink = async (id: number) => {
     if (!window.confirm(t('topology.link_remove_confirm'))) return;
@@ -122,7 +128,51 @@ export default function TopologyPage() {
           chains={data.chains}
           health={data.exit_health}
           assignments={data.client_exits}
+          selectedLink={selectedLink}
+          onSelectLink={setSelectedLink}
         />
+        {selectedLink !== null && (
+          <SelectedLink
+            link={data.links.find((l) => l.id === selectedLink)}
+            chain={data.chains.find((c) => c.links.includes(selectedLink))}
+            health={data.exit_health.find((h) => h.link_id === selectedLink)}
+            clients={data.client_exits.filter((a) => a.link_id === selectedLink).length}
+            onClear={() => setSelectedLink(null)}
+          />
+        )}
+      </div>
+
+      <div className="card">
+        <div className="row between">
+          <div>
+            <h2>{t('topology.analytics')}</h2>
+            <p className="muted small">{t('topology.analytics_hint')}</p>
+          </div>
+          <div className="tabs">
+            {(Object.keys(historyHours) as HistoryPeriod[]).map((p) => (
+              <button
+                key={p}
+                className={period === p ? 'tab active' : 'tab'}
+                onClick={() => setPeriod(p)}
+              >
+                {p === '6h' ? t('topology.period.6h') : t('topology.period.24h')}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="exit-chart-grid">
+          {data.links.map((link) => (
+            <ExitChart
+              key={link.id}
+              link={link}
+              health={data.exit_health.find((h) => h.link_id === link.id)}
+              samples={history.filter((s) => s.link_id === link.id)}
+              clients={data.client_exits.filter((a) => a.link_id === link.id).length}
+              selected={selectedLink === link.id}
+              onSelect={() => setSelectedLink(link.id)}
+            />
+          ))}
+        </div>
       </div>
 
       {creating && (
@@ -207,6 +257,130 @@ export default function TopologyPage() {
       <p className="muted small">{t('topology.hint')}</p>
     </div>
   );
+}
+
+function SelectedLink({
+  link,
+  chain,
+  health,
+  clients,
+  onClear,
+}: {
+  link?: LinkItem;
+  chain?: ChainItem;
+  health?: ExitHealth;
+  clients: number;
+  onClear: () => void;
+}) {
+  if (!link) return null;
+  const meta = chain?.link_meta?.find((m) => m.link_id === link.id);
+  return (
+    <div className="graph-detail">
+      <div className="row between">
+        <div>
+          <strong>{link.name}</strong>
+          <div className="muted small mono">
+            {link.entry_name} → {link.exit_name} · {link.endpoint}
+          </div>
+        </div>
+        <button className="ghost small" onClick={onClear}>
+          {t('app.close')}
+        </button>
+      </div>
+      <div className="row gap wrap">
+        <span className={`badge ${health?.error ? 'error' : health ? 'ok' : 'info'}`}>
+          {health?.error ? t('topology.exit.down') : t('topology.graph_online')}
+        </span>
+        <span className="muted small">
+          {t('topology.exit.clients', { n: clients })}
+          {meta ? ` · ${t('topology.exit.weight')}: ${meta.weight}` : ''}
+        </span>
+        {health && !health.error && (
+          <span className="muted small">
+            {Math.round(health.download_kbps / 1000)} Mbps · {health.rtt_ms} ms · CPU{' '}
+            {Math.round(health.cpu_percent)}%
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ExitChart({
+  link,
+  health,
+  samples,
+  clients,
+  selected,
+  onSelect,
+}: {
+  link: LinkItem;
+  health?: ExitHealth;
+  samples: ExitSample[];
+  clients: number;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const points = downsample(samples, 180);
+  const max = Math.max(...points.map((s) => s.download_kbps), 1);
+  const w = 520;
+  const h = 142;
+  const step = w / Math.max(1, points.length - 1);
+  const xy = points.map((s, i) => {
+    const x = i * step;
+    const y = h - (s.download_kbps / max) * (h - 12) - 2;
+    return [x, y] as const;
+  });
+  const line = xy.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+  const area =
+    xy.length > 0
+      ? `M 0,${h} L ${line.replaceAll(' ', ' L ')} L ${w},${h} Z`
+      : '';
+  const last = points[points.length - 1];
+  return (
+    <button
+      type="button"
+      className={`exit-chart ${selected ? 'selected' : ''}`}
+      onClick={onSelect}
+    >
+      <div className="row between">
+        <div>
+          <strong>{link.name}</strong>
+          <div className="muted small">→ {link.exit_name}</div>
+        </div>
+        <span className={`badge ${health?.error ? 'error' : health ? 'ok' : 'info'}`}>
+          {health?.error ? t('topology.exit.down') : `${Math.round((health?.download_kbps ?? 0) / 1000)} Mbps`}
+        </span>
+      </div>
+      {points.length < 2 ? (
+        <p className="muted small">{t('topology.analytics_empty')}</p>
+      ) : (
+        <svg viewBox={`0 0 ${w} ${h}`} className="exit-chart-svg" role="img" aria-label="throughput">
+          <defs>
+            <linearGradient id={`exit-grad-${link.id}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.35" />
+              <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.02" />
+            </linearGradient>
+          </defs>
+          <path d={area} fill={`url(#exit-grad-${link.id})`} stroke="none" />
+          <polyline points={line} fill="none" stroke="var(--accent)" strokeWidth="2" />
+        </svg>
+      )}
+      <div className="row between muted small">
+        <span>{t('topology.exit.clients', { n: clients })}</span>
+        <span>
+          {last ? `${Math.round(last.download_kbps / 1000)} Mbps · ${last.rtt_ms} ms` : ''}
+          {health && !health.error ? ` · CPU ${Math.round(health.cpu_percent)}%` : ''}
+        </span>
+      </div>
+    </button>
+  );
+}
+
+function downsample(samples: ExitSample[], limit: number): ExitSample[] {
+  if (samples.length <= limit) return samples;
+  const step = Math.ceil(samples.length / limit);
+  return samples.filter((_, i) => i % step === 0);
 }
 
 function ChainRow({
