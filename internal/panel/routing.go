@@ -453,6 +453,21 @@ func explainIP(e *routing.Engine, ip net.IP) string {
 	return "режим «только заблокированное»: адрес не в списках"
 }
 
+// reapplyEntryNodeAsync применяет новую цепочку в фоне: HTTP-запрос не должен
+// ждать до 120 секунд, пока агент пересобирает конфигурацию.
+func (p *Panel) reapplyEntryNodeAsync(entryID int64, reason string) {
+	if entryID <= 0 || !p.hub.online(entryID) {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if _, err := p.ApplyNode(ctx, entryID); err != nil {
+			p.log.Warn("не удалось применить цепочку", "node", entryID, "reason", reason, "error", err)
+		}
+	}()
+}
+
 // reapplyEntryNodes пересобирает ревизии входных узлов (после смены правил).
 func (p *Panel) reapplyEntryNodes(ctx context.Context) {
 	chains, err := p.st.Chains(ctx)

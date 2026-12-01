@@ -74,6 +74,12 @@ func (p *Panel) RefreshLists(ctx context.Context) {
 		}
 		p.log.Info("список обновлён", "key", src.Key, "entries", len(entries))
 	}
+
+	// Новые версии списков должны доехать до входных узлов, иначе они
+	// применятся только после ручного apply или переподключения агента.
+	applyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	p.reapplyEntryNodes(applyCtx)
 }
 
 // parseList нормализует текстовый список.

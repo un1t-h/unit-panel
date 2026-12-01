@@ -191,6 +191,7 @@ func (p *Panel) handleChainCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.audit(r, "chain.create", chain.Name, "ok", "")
+	p.reapplyEntryNodeAsync(chain.EntryNodeID, "chain.create")
 	writeJSON(w, http.StatusCreated, map[string]any{"id": chain.ID, "mode": chain.Mode})
 }
 
@@ -241,6 +242,7 @@ func (p *Panel) handleChainUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.audit(r, "chain.update", chain.Name, "ok", chain.Mode+" "+chain.OnFailure)
+	p.reapplyEntryNodeAsync(chain.EntryNodeID, "chain.update")
 	var backupID any
 	if chain.BackupChainID.Valid {
 		backupID = chain.BackupChainID.Int64
@@ -278,10 +280,16 @@ func (p *Panel) handleChainDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_id", "некорректный идентификатор")
 		return
 	}
+	chain, err := p.st.Chain(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "цепочка не найдена")
+		return
+	}
 	if err := p.st.DeleteChain(r.Context(), id); err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "не удалось удалить цепочку")
 		return
 	}
 	p.audit(r, "chain.delete", strconv.FormatInt(id, 10), "ok", "")
+	p.reapplyEntryNodeAsync(chain.EntryNodeID, "chain.delete")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
