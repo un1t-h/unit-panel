@@ -17,6 +17,7 @@ TLS="off"
 MODE="separate"
 IMAGE="vpnpanel:0.1.0"
 PUBLIC_ADDR=""
+TLS_EXTRA=()
 INSTALL_DOCKER=1
 FORCE=0
 ADD_TO_GROUP=1
@@ -38,6 +39,8 @@ usage() {
   --tls off|auto       HTTPS с самоподписанным сертификатом (по умолчанию off)
   --mode separate|node где стоит панель (по умолчанию separate)
   --image IMAGE        образ панели (по умолчанию vpnpanel:0.1.0)
+  --tls-host HOST      добавить адрес или имя в сертификат панели (можно несколько
+                       раз). Нужно, когда панель доступна и по IP, и по домену.
   --public-addr HOST[:PORT]
                        адрес, по которому панель видна удалённым узлам (внешний IP
                        или DDNS-имя при пробросе порта). Нужен, если панель стоит
@@ -65,6 +68,7 @@ while [[ $# -gt 0 ]]; do
     --mode) MODE="$2"; shift 2 ;;
     --image) IMAGE="$2"; shift 2 ;;
     --public-addr) PUBLIC_ADDR="$2"; shift 2 ;;
+    --tls-host) TLS_EXTRA+=("$2"); shift 2 ;;
     --no-docker-install) INSTALL_DOCKER=0; shift ;;
     --no-group) ADD_TO_GROUP=0; shift ;;
     --force) FORCE=1; shift ;;
@@ -186,6 +190,15 @@ if [[ -n "$PUBLIC_ADDR" ]]; then
   fi
   [[ "$PUBLIC_HOST" == "$HOST" ]] || TLS_HOSTS="${TLS_HOSTS} ${PUBLIC_HOST}"
 fi
+# Явно перечисленные адреса: панель остаётся доступной и по ним (например,
+# агенты, которые ещё не переехали на домен).
+for extra in "${TLS_EXTRA[@]:-}"; do
+  [[ -n "$extra" ]] || continue
+  case " $TLS_HOSTS " in
+    *" $extra "*) ;;
+    *) TLS_HOSTS="${TLS_HOSTS} ${extra}" ;;
+  esac
+done
 
 have_docker() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }
 

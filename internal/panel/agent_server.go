@@ -171,6 +171,8 @@ func (p *Panel) ensureAgentTLS() (tls.Certificate, error) {
 	} else {
 		addHost(p.cfg.PublicAddr)
 	}
+	ips = dedupIPList(ips)
+	dns = dedupStrings(dns)
 	fingerprint := strings.Join(ipStrings(ips), ",") + "|" + strings.Join(dns, ",")
 
 	p.mu.Lock()
@@ -483,6 +485,35 @@ func (p *Panel) onAgentDisconnected(nodeID int64) {
 	ctx := context.Background()
 	_ = p.st.UpdateNodeStatus(ctx, nodeID, "offline", "агент отключился")
 	_ = p.st.AddEvent(ctx, "node.offline", "warning", "Узел отключился", fmt.Sprintf("node_id=%d", nodeID))
+}
+
+// dedupIPList убирает повторяющиеся адреса, сохраняя порядок.
+func dedupIPList(in []net.IP) []net.IP {
+	seen := map[string]bool{}
+	out := in[:0]
+	for _, ip := range in {
+		key := ip.String()
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, ip)
+	}
+	return out
+}
+
+// dedupStrings убирает повторяющиеся имена, сохраняя порядок.
+func dedupStrings(in []string) []string {
+	seen := map[string]bool{}
+	out := in[:0]
+	for _, v := range in {
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
 }
 
 // localIPs перечисляет адреса интерфейсов без loopback-дублей.
