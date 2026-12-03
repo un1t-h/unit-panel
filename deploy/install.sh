@@ -200,6 +200,15 @@ for extra in "${TLS_EXTRA[@]:-}"; do
   esac
 done
 
+# Публикация портов. Для частного адреса публикуем на всех интерфейсах: при
+# загрузке Docker может подняться раньше, чем интерфейс получит IP, и тогда
+# привязка к конкретному адресу не даёт контейнеру стартовать (exit 128).
+PUBLISH="$HOST"
+case "$HOST" in
+  0.0.0.0|"::"|localhost|127.0.0.1) ;;
+  10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) PUBLISH="0.0.0.0" ;;
+esac
+
 have_docker() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }
 
 install_docker() {
@@ -311,8 +320,8 @@ services:
     container_name: vpnpanel
     restart: unless-stopped
     ports:
-      - "${HOST}:${PORT}:8443"
-      - "${HOST}:8444:8444"
+      - "${PUBLISH}:${PORT}:8443"
+      - "${PUBLISH}:8444:8444"
     user: "10001:10001"
     read_only: true
     security_opt:
@@ -344,7 +353,7 @@ cat > "$DIR/run.sh" <<RUNEOF
 set -e
 docker rm -f vpnpanel >/dev/null 2>&1 || true
 exec docker run -d --name vpnpanel --restart unless-stopped \\
-  -p ${HOST}:${PORT}:8443 -p ${HOST}:8444:8444 \\
+  -p ${PUBLISH}:${PORT}:8443 -p ${PUBLISH}:8444:8444 \\
   --user 10001:10001 --read-only \\
   --security-opt no-new-privileges --cap-drop ALL \\
   -e VPNPANEL_DATA_DIR=/data \\
